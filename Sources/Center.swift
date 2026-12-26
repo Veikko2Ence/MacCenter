@@ -1,0 +1,105 @@
+import SwiftUI
+
+enum Page: String, CaseIterable, Identifiable {
+  case home = "Обзор"
+  case pulse = "Mac Pulse"
+  case jobs = "Процессы"
+  case audio = "Звук"
+  case clips = "Буфер обмена"
+  case files = "Загрузки"
+  case profiles = "Профили"
+  case settings = "Настройки"
+  var id: Self { self }
+  var symbol: String {
+    switch self {
+    case .home: "square.grid.2x2.fill"
+    case .pulse: "waveform.path.ecg"
+    case .jobs: "terminal.fill"
+    case .audio: "speaker.wave.2.fill"
+    case .clips: "doc.on.clipboard.fill"
+    case .files: "arrow.down.circle.fill"
+    case .profiles: "rectangle.3.group.fill"
+    case .settings: "gearshape.fill"
+    }
+  }
+  var tint: Color {
+    switch self {
+    case .home: .blue
+    case .pulse: .pink
+    case .jobs: .indigo
+    case .audio: .orange
+    case .clips: .purple
+    case .files: .green
+    case .profiles: .teal
+    case .settings: .gray
+    }
+  }
+}
+
+func percent(_ value: Double) -> String { "\(Int((value*100).rounded()))%" }
+func bytes(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
+
+@MainActor final class Center: ObservableObject {
+  @Published var page: Page? = .home
+  @Published var history: [Pulse] = []
+  @Published var processes: [MacProcess] = []
+  @Published var loading = false
+  @Published var problem: String?
+  @Published var stopping: MacProcess?
+  @Published var serverOnly = true
+  @Published var lastScan: Date?
+  @Published var status: String?
+  @Published var widget = UserDefaults.standard.bool(forKey: "widget") {
+    didSet {
+      UserDefaults.standard.set(widget, forKey: "widget")
+      panels()
+    }
+  }
+  @Published var notch = UserDefaults.standard.object(forKey: "notch") as? Bool ?? true {
+    didSet {
+      UserDefaults.standard.set(notch, forKey: "notch")
+      panels()
+    }
+  }
+  let clips = Clips(), sound = Sound()
+  var showWindow: () -> Void = {}
+  var panels: () -> Void = {}
+  private var ticks = Ticks()
+  var servers: [MacProcess] {
+    processes.filter { !$0.ports.isEmpty }.sorted { $0.priority < $1.priority }
+  }
+  func show(_ destination: Page) {
+    if destination == .jobs { serverOnly = true }
+    page = destination
+    showWindow()
+  }
+  func sample() {
+    let value = Pulse(previous: ticks)
+    ticks = value.ticks
+    history = Array((history + [value]).suffix(60))
+  }
+  func refresh() {
+    guard !loading else { return }
+    loading = true
+    Task {
+      defer { loading = false }
+      do {
+        processes = try await Task.detached(priority: .utility) { try jobs() }.value
+        lastScan = Date()
+      } catch { problem = error.localizedDescription }
+    }
+  }
+  func stop(_ job: MacProcess) {
+    do {
+      try job.stop()
+      status = "Запрос на завершение отправлен · " + job.name
+      Task {
+        try? await Task.sleep(for: .seconds(1))
+        refresh()
+        try? await Task.sleep(for: .seconds(3))
+        status = nil
+      }
+    } catch { problem = error.localizedDescription }
+  }
+}
+typealias LocalState<Value> = SwiftUI.State<Value>

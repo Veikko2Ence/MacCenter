@@ -1,0 +1,68 @@
+import AppKit
+import Foundation
+
+let ports = listeners("p123\nn*:3000\nn[::1]:3000\nn127.0.0.1:8080\np456\nn*:9000\n")
+precondition(ports == [123: [3000, 8080], 456: [9000]])
+let server = Process()
+server.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+server.arguments = ["-m", "http.server", "0", "--bind", "127.0.0.1", "--directory", ".build"]
+server.standardOutput = FileHandle.nullDevice
+try server.run()
+do {
+  defer { if server.isRunning { server.terminate() } }
+  var found: MacProcess?
+  for _ in 0..<12 {
+    Thread.sleep(forTimeInterval: 0.2)
+    found = try jobs().first { $0.id == server.processIdentifier && !$0.ports.isEmpty }
+    if found != nil { break }
+  }
+  guard let job = found else { fatalError("server missing") }
+  precondition(job.canStop)
+  try job.stop()
+  for _ in 0..<20 where server.isRunning { Thread.sleep(forTimeInterval: 0.05) }
+  precondition(!server.isRunning)
+  precondition((try? job.stop()) == nil)
+}
+let now = Date()
+let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false)
+defer { try? FileManager.default.removeItem(at: temp) }
+let file = temp.appendingPathComponent("old.txt")
+try Data("test".utf8).write(to: file)
+try FileManager.default.setAttributes(
+  [.modificationDate: now.addingTimeInterval(-32 * 86400)], ofItemAtPath: file.path)
+try FileManager.default.createSymbolicLink(
+  at: temp.appendingPathComponent("link"), withDestinationURL: file)
+let old = try scan(temp, days: 30)
+precondition(old.count == 1 && old.first?.size == 4)
+try Data("new".utf8).write(to: file, options: .atomic)
+precondition(!old[0].unchanged)
+let recent = try scan(temp, days: 30)
+precondition(recent.isEmpty)
+let ticks = Ticks()
+Thread.sleep(forTimeInterval: 0.1)
+let reading = Pulse(previous: ticks)
+precondition((0...1).contains(reading.cpu) && reading.ram > 0 && reading.ram <= 1)
+precondition(reading.totalDisk > reading.freeDisk && reading.freeDisk > 0)
+let sound = Sound()
+sound.refresh()
+precondition(!sound.outputs.isEmpty && sound.current != 0)
+precondition(sound.outputs.contains { $0.id == sound.current })
+var samples: [Float] = [1, -1, 0.5, -0.5]
+var quieter = [Float](repeating: 0, count: 4)
+attenuate(samples, &quieter, 4, 0.25)
+precondition(quieter == [0.25, -0.25, 0.125, -0.125])
+precondition(webLink("javascript:alert(0)") == nil && webLink("https://example.org") != nil)
+let board = NSPasteboard.withUniqueName()
+defer { board.releaseGlobally() }
+let clips = Clips()
+board.setString("secret", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+board.setString("secret", forType: .string)
+clips.read(board)
+precondition(clips.items.isEmpty)
+for i in 0...100 {
+  board.clearContents()
+  board.setString("line \(i)", forType: .string)
+  clips.read(board)
+}
+precondition(clips.items.count == 100 && clips.items.first?.text == "line 100")

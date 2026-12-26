@@ -1,0 +1,238 @@
+import AppKit
+import AudioToolbox
+import Synchronization
+
+private let systemID = AudioObjectID(kAudioObjectSystemObject)
+private let outputScope = kAudioObjectPropertyScopeOutput
+private let volumeKey = kAudioHardwareServiceDeviceProperty_VirtualMainVolume
+private func address(_ key: UInt32, _ scope: UInt32) -> AudioObjectPropertyAddress {
+  AudioObjectPropertyAddress(mSelector: key, mScope: scope, mElement: 0)
+}
+private let globalScope = kAudioObjectPropertyScopeGlobal
+private func property<T>(_ id: UInt32, _ key: UInt32, _ initial: T, _ scope: UInt32 = globalScope)
+  -> T?
+{
+  var value = initial
+  var addr = address(key, scope)
+  var bytes = UInt32(MemoryLayout<T>.size)
+  let status = withUnsafeMutablePointer(to: &value) {
+    AudioObjectGetPropertyData(id, &addr, 0, nil, &bytes, $0)
+  }
+  return status == 0 ? value : nil
+}
+private func string(_ id: UInt32, _ key: UInt32) -> String? {
+  let value: Unmanaged<CFString>? = property(id, key, Optional<Unmanaged<CFString>>.none) ?? nil
+  return value?.takeRetainedValue() as String?
+}
+private func ids(_ id: UInt32, _ key: UInt32, _ scope: UInt32 = globalScope) -> [UInt32] {
+  var addr = address(key, scope)
+  var bytes: UInt32 = 0
+  guard AudioObjectGetPropertyDataSize(id, &addr, 0, nil, &bytes) == 0, bytes > 0 else { return [] }
+  var items = [UInt32](repeating: 0, count: Int(bytes) / 4)
+  guard AudioObjectGetPropertyData(id, &addr, 0, nil, &bytes, &items) == 0 else { return [] }
+  return Array(items.prefix(Int(bytes) / 4))
+}
+private func write<T>(_ id: UInt32, _ key: UInt32, _ value: T, _ scope: UInt32 = globalScope) throws
+{
+  var addr = address(key, scope)
+  let status = withUnsafePointer(to: value) {
+    AudioObjectSetPropertyData(id, &addr, 0, nil, UInt32(MemoryLayout<T>.size), $0)
+  }
+  if status != 0 { throw Issue("Устройство отклонило изменение (\(status)).") }
+}
+
+func attenuate(
+  _ source: UnsafePointer<Float>, _ target: UnsafeMutablePointer<Float>, _ samples: Int,
+  _ gain: Float
+) {
+  for i in 0..<samples { target[i] = source[i] * gain }
+}
+
+private final class Mixer {
+  var tap: UInt32 = 0, device: UInt32 = 0
+  var callback: AudioDeviceIOProcID?
+  let level = Atomic<UInt32>(Float(1).bitPattern)
+  let invalid = Atomic<Bool>(false)
+  var gain: Float {
+    get { Float(bitPattern: level.load(ordering: .relaxed)) }
+    set { level.store(newValue.bitPattern, ordering: .relaxed) }
+  }
+  func start(processes: [UInt32], output: UInt32) throws {
+    guard let uid = string(output, kAudioDevicePropertyDeviceUID) else {
+      throw Issue("Выход недоступен.")
+    }
+    guard !processes.isEmpty,
+      processes.allSatisfy({ ids($0, kAudioProcessPropertyDevices, outputScope) == [output] })
+    else { throw Issue("Аудиовыход приложения изменился. Повторите попытку.") }
+    let description = CATapDescription(processes: processes, deviceUID: uid, stream: 0)
+    description.name = "MacCenter"
+    description.isPrivate = true
+    description.muteBehavior = .mutedWhenTapped
+    func check(_ status: OSStatus) throws {
+      if status != noErr {
+        throw Issue(
+          "Не удалось включить микшер (\(status)). Проверьте разрешение на запись системного аудио в настройках конфиденциальности."
+        )
+      }
+    }
+    try check(AudioHardwareCreateProcessTap(description, &tap))
+    guard let tapUID = string(tap, kAudioTapPropertyUID) else {
+      throw Issue("Нет доступа к аудиопотоку.")
+    }
+    let config: [String: Any] = [
+      kAudioAggregateDeviceNameKey: "MacCenter Mix",
+      kAudioAggregateDeviceUIDKey: UUID().uuidString,
+      kAudioAggregateDeviceIsPrivateKey: true,
+      kAudioAggregateDeviceMainSubDeviceKey: uid,
+      kAudioAggregateDeviceSubDeviceListKey: [
+        [kAudioSubDeviceUIDKey: uid, kAudioSubDeviceInputChannelsKey: 0]
+      ],
+      kAudioAggregateDeviceTapAutoStartKey: true,
+      kAudioAggregateDeviceTapListKey: [
+        [kAudioSubTapUIDKey: tapUID, kAudioSubTapDriftCompensationKey: true]
+      ],
+    ]
+    try check(AudioHardwareCreateAggregateDevice(config as CFDictionary, &device))
+    // Never route a physical input or a mix of unrelated streams.
+    guard ids(device, kAudioAggregateDevicePropertySubTapList).count == 1,
+      ids(device, kAudioDevicePropertyStreams, kAudioObjectPropertyScopeInput).count == 1,
+      let format = property(tap, kAudioTapPropertyFormat, AudioStreamBasicDescription()),
+      format.mChannelsPerFrame == 2, format.mBitsPerChannel == 32,
+      format.mFormatFlags & kAudioFormatFlagIsFloat != 0,
+      let stream = ids(device, kAudioDevicePropertyStreams, outputScope).first,
+      let out = property(stream, kAudioStreamPropertyVirtualFormat, AudioStreamBasicDescription()),
+      out.mChannelsPerFrame == 2, out.mBitsPerChannel == 32,
+      out.mFormatFlags & kAudioFormatFlagIsFloat != 0
+    else { throw Issue("Для микшера нужен стереовыход Float32.") }
+    try check(
+      AudioDeviceCreateIOProcIDWithBlock(&callback, device, nil) {
+        [weak self] _, input, _, output, _ in
+        guard let self else { return }
+        let inputs = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
+        let outputs = UnsafeMutableAudioBufferListPointer(output)
+        guard inputs.count == 1, let src = inputs.first, let dst = outputs.first,
+          src.mNumberChannels == 2, dst.mNumberChannels == 2,
+          src.mDataByteSize == dst.mDataByteSize, let from = src.mData, let to = dst.mData
+        else {
+          self.invalid.store(true, ordering: .relaxed)
+          return
+        }
+        attenuate(
+          from.assumingMemoryBound(to: Float.self), to.assumingMemoryBound(to: Float.self),
+          Int(src.mDataByteSize) / 4, self.gain)
+      })
+    try check(AudioDeviceStart(device, callback))
+  }
+  func close() {
+    if let callback {
+      AudioDeviceStop(device, callback)
+      AudioDeviceDestroyIOProcID(device, callback)
+      self.callback = nil
+    }
+    if device != 0 {
+      AudioHardwareDestroyAggregateDevice(device)
+      device = 0
+    }
+    if tap != 0 {
+      AudioHardwareDestroyProcessTap(tap)
+      tap = 0
+    }
+  }
+  deinit { close() }
+}
+
+struct Output: Identifiable { let id: UInt32, name: String }
+struct Player: Identifiable { let id: String, name: String, processes: [UInt32] }
+final class Sound: ObservableObject {
+  @Published var current: UInt32 = 0
+  @Published var outputs: [Output] = []
+  @Published var volume: Float?
+  @Published var players: [Player] = []
+  @Published var error: String?
+  @Published var muted = false
+  private var mixes: [String: Mixer] = [:]
+  var mixing: Bool { !mixes.isEmpty }
+  func reset() {
+    for mix in mixes.values { mix.close() }
+    mixes.removeAll()
+    objectWillChange.send()
+  }
+  func refresh() {
+    let next = property(systemID, kAudioHardwarePropertyDefaultOutputDevice, UInt32(0)) ?? 0
+    if current != next {
+      reset()
+      current = next
+    }
+    outputs = ids(systemID, kAudioHardwarePropertyDevices).compactMap { id in
+      guard !ids(id, kAudioDevicePropertyStreams, outputScope).isEmpty,
+        let name = string(id, kAudioObjectPropertyName), name != "MacCenter Mix"
+      else { return nil }
+      return Output(id: id, name: name)
+    }
+    volume = property(current, volumeKey, Float(0), outputScope)
+    muted = property(current, kAudioDevicePropertyMute, UInt32(0), outputScope) == 1
+    var groups: [String: [UInt32]] = [:]
+    var names: [String: String] = [:]
+    for id in ids(systemID, kAudioHardwarePropertyProcessObjectList) {
+      guard property(id, kAudioProcessPropertyIsRunningOutput, UInt32(0)) == 1,
+        let pid = property(id, kAudioProcessPropertyPID, Int32(0)), pid > 1, pid != getpid(),
+        ids(id, kAudioProcessPropertyDevices, outputScope) == [current]
+      else { continue }
+      let app = NSRunningApplication(processIdentifier: pid)
+      let key = app?.bundleIdentifier ?? string(id, kAudioProcessPropertyBundleID) ?? String(pid)
+      groups[key, default: []].append(id)
+      names[key] = app?.localizedName ?? key
+    }
+    let updated = groups.map {
+      Player(id: $0.key, name: names[$0.key] ?? $0.key, processes: $0.value.sorted())
+    }.sorted { $0.name < $1.name }
+    for player in players
+    where groups[player.id]?.sorted() != player.processes
+      || mixes[player.id]?.invalid.load(ordering: .relaxed) == true
+    {
+      if let mix = mixes.removeValue(forKey: player.id) {
+        if mix.invalid.load(ordering: .relaxed) {
+          error = "Формат выхода не поддерживается. Исходный звук восстановлен."
+        }
+        mix.close()
+      }
+    }
+    players = updated
+  }
+  func select(_ device: UInt32) {
+    do {
+      reset()
+      try write(systemID, kAudioHardwarePropertyDefaultOutputDevice, device)
+      refresh()
+    } catch { self.error = error.localizedDescription }
+  }
+  func setVolume(_ value: Float) {
+    do {
+      try write(current, volumeKey, value, outputScope)
+      volume = value
+      if muted && value > 0 {
+        try write(current, kAudioDevicePropertyMute, UInt32(0), outputScope)
+        muted = false
+      }
+    } catch { self.error = error.localizedDescription }
+  }
+  func gain(_ player: Player) -> Float { mixes[player.id]?.gain ?? 1 }
+  func adjust(_ player: Player, _ gain: Float) {
+    if gain >= 1 {
+      mixes.removeValue(forKey: player.id)?.close()
+    } else if let mix = mixes[player.id] {
+      mix.gain = gain
+    } else {
+      let mix = Mixer()
+      mix.gain = gain
+      do {
+        try mix.start(processes: player.processes, output: current)
+        mixes[player.id] = mix
+      } catch {
+        mix.close()
+        self.error = error.localizedDescription
+      }
+    }
+    objectWillChange.send()
+  }
+}

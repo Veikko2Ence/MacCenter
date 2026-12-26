@@ -1,0 +1,262 @@
+import SwiftUI
+
+struct Mini: View {
+  @ObservedObject var model: Center
+  let notch: Bool
+  var body: some View {
+    VStack(spacing: 12) {
+      if !notch {
+        HStack {
+          Image(systemName: "waveform.path.ecg").foregroundStyle(.cyan)
+          Text("MacCenter").fontWeight(.semibold)
+          Spacer()
+          Button {
+            model.widget = false
+          } label: {
+            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+          }.help("Скрыть виджет")
+        }
+      }
+      if let now = model.history.last {
+        HStack(spacing: 22) {
+          stat("CPU", now.cpu, .cyan, model.history.map(\.cpu))
+          stat("Память", now.ram, .mint, model.history.map(\.ram))
+        }
+      }
+      if notch { Volume(sound: model.sound) }
+      Divider()
+      HStack {
+        Button {
+          model.show(.jobs)
+        } label: {
+          Label("Серверы · \(model.servers.count)", systemImage: "terminal")
+        }
+        Spacer()
+        if notch {
+          Button {
+            model.show(.clips)
+          } label: {
+            Image(systemName: "doc.on.clipboard")
+          }.help("Буфер обмена")
+          Button {
+            model.show(.audio)
+          } label: {
+            Image(systemName: "speaker.wave.2")
+          }.help("Звук")
+        }
+        Button {
+          model.show(.home)
+        } label: {
+          Image(systemName: "arrow.up.right.square").font(.title3)
+        }.help("Открыть MacCenter")
+      }
+    }.buttonStyle(.plain).padding(.horizontal, 18).padding(.bottom, 14).padding(
+      .top, notch ? 6 : 14
+    )
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .background(
+      notch ? Color.black : Color(red: 0.065, green: 0.10, blue: 0.16).opacity(0.94),
+      in: UnevenRoundedRectangle(
+        topLeadingRadius: notch ? 0 : 20, bottomLeadingRadius: 20, bottomTrailingRadius: 20,
+        topTrailingRadius: notch ? 0 : 20)
+    )
+    .environment(\.colorScheme, .dark)
+  }
+  func stat(_ title: String, _ value: Double, _ color: Color, _ values: [Double]) -> some View {
+    Button {
+      model.show(.pulse)
+    } label: {
+      VStack(spacing: 6) {
+        HStack {
+          Text(title).foregroundStyle(.secondary)
+          Spacer()
+          Text(percent(value)).font(.headline).monospacedDigit()
+        }
+        Trace(values: values, color: color).frame(height: 30)
+      }.contentShape(Rectangle())
+    }
+  }
+}
+
+@main @MainActor final class App: NSObject, NSApplicationDelegate {
+  let model = Center()
+  var mainWindow: NSWindow!
+  var widget, notch: NSPanel!
+  var item: NSStatusItem!
+  var timer: Timer?
+  var count = 0
+  static func main() {
+    let app = NSApplication.shared
+    let delegate = App()
+    app.delegate = delegate
+    app.setActivationPolicy(.regular)
+    withExtendedLifetime(delegate) { app.run() }
+  }
+  func applicationDidFinishLaunching(_ notification: Notification) {
+    menus()
+    let root = Root(model: model).environment(\.locale, Locale(identifier: "ru_RU"))
+    mainWindow = NSWindow(contentViewController: NSHostingController(rootView: root))
+    mainWindow.title = "MacCenter"
+    mainWindow.titlebarAppearsTransparent = true
+    mainWindow.titleVisibility = .hidden
+    mainWindow.styleMask.insert([.resizable, .miniaturizable, .closable, .fullSizeContentView])
+    mainWindow.isReleasedWhenClosed = false
+    mainWindow.setContentSize(NSSize(width: 1010, height: 690))
+    mainWindow.center()
+    mainWindow.setFrameAutosaveName("MacCenter")
+    widget = panel(false)
+    notch = panel(true)
+    model.showWindow = { [weak self] in self?.show() }
+    model.panels = { [weak self] in self?.updatePanels() }
+    model.sample()
+    model.refresh()
+    model.sound.refresh()
+    updatePanels()
+    show()
+    timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
+      MainActor.assumeIsolated { self?.tick() }
+    }
+    timer?.tolerance = 0.045
+  }
+  func panel(_ top: Bool) -> NSPanel {
+    let panel = NSPanel(
+      contentRect: NSRect(x: 0, y: 0, width: top ? 358 : 282, height: top ? 176 : 164),
+      styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    panel.isFloatingPanel = top
+    panel.hidesOnDeactivate = false
+    panel.isOpaque = false
+    panel.backgroundColor = .clear
+    panel.hasShadow = true
+    panel.isMovableByWindowBackground = !top
+    panel.isReleasedWhenClosed = false
+    panel.level =
+      top ? .statusBar : NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
+    panel.collectionBehavior =
+      top
+      ? [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+      : [.canJoinAllSpaces, .stationary, .ignoresCycle]
+    panel.contentView = NSHostingView(rootView: Mini(model: model, notch: top))
+    if !top, let screen = NSScreen.main {
+      let frame = screen.visibleFrame
+      panel.setFrameTopLeftPoint(
+        NSPoint(x: frame.maxX - panel.frame.width - 24, y: frame.maxY - 24))
+      panel.setFrameAutosaveName("MacCenterWidget")
+    }
+    return panel
+  }
+  func updatePanels() {
+    if model.widget {
+      model.refresh()
+      widget.orderFrontRegardless()
+    } else {
+      widget.orderOut(nil)
+    }
+    if !model.notch { notch.orderOut(nil) }
+  }
+  func tick() {
+    count += 1
+    if model.notch {
+      let cursor = NSEvent.mouseLocation
+      if let screen = NSScreen.screens.first(where: { $0.frame.contains(cursor) }) {
+        let frame = screen.frame
+        let inset = screen.safeAreaInsets.top
+        let edge = NSRect(
+          x: frame.midX - 85, y: frame.maxY - max(inset, 3), width: 170, height: max(inset, 3))
+        if edge.contains(cursor), !notch.isVisible {
+          model.sound.refresh()
+          model.refresh()
+          let top = frame.maxY - inset
+          notch.setFrameTopLeftPoint(NSPoint(x: frame.midX - notch.frame.width / 2, y: top))
+          notch.orderFrontRegardless()
+        } else if notch.isVisible && !notch.frame.insetBy(dx: -10, dy: -10).contains(cursor)
+          && !edge.contains(cursor)
+        {
+          notch.orderOut(nil)
+        }
+      } else {
+        notch.orderOut(nil)
+      }
+    }
+    if count % 3 == 0 { model.clips.tick() }
+    if count % 10 == 0 {
+      model.sample()
+      if model.page == .audio || notch.isVisible || model.sound.mixing { model.sound.refresh() }
+      if let error = model.sound.error {
+        model.sound.error = nil
+        model.problem = error
+      }
+    }
+    if count % 50 == 0
+      && (model.widget || notch.isVisible
+        || mainWindow.isVisible && (model.page == .home || model.page == .jobs))
+    {
+      model.refresh()
+    }
+  }
+  @objc func show() {
+    model.refresh()
+    mainWindow.deminiaturize(nil)
+    mainWindow.makeKeyAndOrderFront(nil)
+    NSApp.activate(ignoringOtherApps: true)
+  }
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
+  {
+    show()
+    return true
+  }
+  func applicationWillTerminate(_ notification: Notification) {
+    timer?.invalidate()
+    model.sound.reset()
+  }
+  @objc func openPage(_ sender: NSMenuItem) {
+    if let page = sender.representedObject as? Page { model.show(page) }
+  }
+  @objc func toggleWidget() { model.widget.toggle() }
+  func menus() {
+    let bar = NSMenu()
+    NSApp.mainMenu = bar
+    let appMenu = NSMenu()
+    bar.addItem(withTitle: "MacCenter", action: nil, keyEquivalent: "").submenu = appMenu
+    appMenu.addItem(withTitle: "Настройки…", action: #selector(openPage(_:)), keyEquivalent: ",")
+      .representedObject = Page.settings
+    appMenu.addItem(
+      withTitle: "Скрыть MacCenter", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+    appMenu.addItem(.separator())
+    appMenu.addItem(
+      withTitle: "Завершить MacCenter", action: #selector(NSApplication.terminate(_:)),
+      keyEquivalent: "q")
+    let edit = NSMenu(title: "Правка")
+    bar.addItem(withTitle: edit.title, action: nil, keyEquivalent: "").submenu = edit
+    for (title, name, key) in [
+      ("Отменить", "undo:", "z"), ("Вырезать", "cut:", "x"), ("Скопировать", "copy:", "c"),
+      ("Вставить", "paste:", "v"), ("Выбрать всё", "selectAll:", "a"),
+    ] {
+      edit.addItem(withTitle: title, action: Selector(name), keyEquivalent: key)
+    }
+    let windows = NSMenu(title: "Окно")
+    bar.addItem(withTitle: windows.title, action: nil, keyEquivalent: "").submenu = windows
+    windows.addItem(
+      withTitle: "Закрыть", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+    windows.addItem(
+      withTitle: "Свернуть", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+    item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    item.button?.image = NSImage(
+      systemSymbolName: "waveform.path.ecg.rectangle", accessibilityDescription: "MacCenter")
+    let menu = NSMenu()
+    for page in Page.allCases {
+      let option = menu.addItem(
+        withTitle: page.rawValue, action: #selector(openPage(_:)), keyEquivalent: "")
+      option.representedObject = page
+      option.image = NSImage(systemSymbolName: page.symbol, accessibilityDescription: nil)
+      option.target = self
+    }
+    menu.addItem(.separator())
+    menu.addItem(
+      withTitle: "Показать / скрыть виджет", action: #selector(toggleWidget), keyEquivalent: ""
+    ).target = self
+    menu.addItem(
+      withTitle: "Завершить MacCenter", action: #selector(NSApplication.terminate(_:)),
+      keyEquivalent: "q")
+    item.menu = menu
+  }
+}
