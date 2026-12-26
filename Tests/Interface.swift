@@ -12,21 +12,21 @@ import SwiftUI
     window.orderFrontRegardless()
     var slowest = 0.0
     let start = Date()
-    for i in 0..<36 {
+    for i in 0..<40 {
       let before = Date()
-      model.page = [Page.audio, .pulse, .jobs, .settings, .home, .profiles][i % 6]
+      model.page = [Page.audio, .pulse, .jobs, .settings, .home, .profiles,.dev,.files][i % 8]
       RunLoop.main.run(until: Date().addingTimeInterval(0.09))
       window.displayIfNeeded()
       slowest = max(slowest, Date().timeIntervalSince(before))
-      if i == 31, let view = window.contentView,
+      if [33,38,39].contains(i), let view = window.contentView,
         let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)
       {
         view.cacheDisplay(in: view.bounds, to: bitmap)
         try? bitmap.representation(using: .png, properties: [:])?.write(
-          to: URL(fileURLWithPath: ".build/pulse.png"))
+          to: URL(fileURLWithPath: ".build/page-\(i).png"))
       }
     }
-    print("36 switches", Date().timeIntervalSince(start), "slowest", slowest)
+    print("40 switches", Date().timeIntervalSince(start), "slowest", slowest)
     precondition(slowest < 3 && model.sound.current != 0)
   }
 }

@@ -4,8 +4,8 @@
 <key>CFBundleName</key><string>MacCenter</string>
 <key>CFBundleExecutable</key><string>MacCenter</string>
 <key>CFBundleIdentifier</key><string>local.kirill.MacCenter</string>
-<key>CFBundleVersion</key><string>2</string>
-<key>CFBundleShortVersionString</key><string>1.1</string>
+<key>CFBundleVersion</key><string>3</string>
+<key>CFBundleShortVersionString</key><string>1.2</string>
 <key>CFBundleIconFile</key><string>MacCenter</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleDevelopmentRegion</key><string>ru</string>
@@ -13,5 +13,7 @@
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSAudioCaptureUsageDescription</key><string>MacCenter обрабатывает звук выбранного приложения для регулировки громкости без записи на диск.</string>
+<key>NSDesktopFolderUsageDescription</key><string>Поиск давно не открывавшихся файлов по вашему запросу.</string>
+<key>NSDocumentsFolderUsageDescription</key><string>Поиск давно не открывавшихся файлов по вашему запросу.</string>
 <key>NSDownloadsFolderUsageDescription</key><string>MacCenter показывает давно не открывавшиеся файлы и перемещает выбранные в Корзину по подтверждению.</string>
 </dict></plist>

@@ -21,6 +21,7 @@ struct Ticks {
 
 struct Pulse {
   let ticks = Ticks()
+  let compressed: UInt64, swap: UInt64?
   let cpu: Double, used: UInt64, total = ProcessInfo.processInfo.physicalMemory
   var ram: Double { Double(used) / Double(total) }
   let thermal: String
@@ -38,6 +39,10 @@ struct Pulse {
         host_statistics64(host, HOST_VM_INFO64, $0, &count)
       }
     }
+    compressed = UInt64(vm.compressor_page_count) * UInt64(vm_kernel_page_size)
+    var usage = xsw_usage()
+    var length = MemoryLayout.size(ofValue: usage)
+    swap = sysctlbyname("vm.swapusage", &usage, &length, nil, 0) == 0 ? usage.xsu_used : nil
     used = min(
       total,
       UInt64(
@@ -133,4 +138,18 @@ struct BatteryHealth {
     }
     return BatteryHealth(system: system, values: values)
   }
+}
+
+func memoryText(_ bytes: UInt64) -> String {
+  let gb = bytes >= 1 << 30
+  let value = Double(bytes) / (gb ? 1_073_741_824 : 1_048_576)
+  return value.formatted(
+    .number.locale(Locale(identifier: "ru_RU")).precision(.fractionLength(0...2)))
+    + (gb ? " ГБ" : " МБ")
+}
+func pressureLevel() -> Int32 {
+  var level: Int32 = 0
+  var size = MemoryLayout.size(ofValue: level)
+  _ = sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nil, 0)
+  return level
 }

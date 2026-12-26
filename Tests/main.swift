@@ -83,3 +83,23 @@ precondition(
 if let actual = BatteryHealth.read() {
   print("Battery", actual.capacity as Any, actual.estimated, actual.cycles as Any)
 }
+precondition(memoryText(17_179_869_184) == "16 ГБ")
+let cid = String(repeating: "a", count: 64)
+let containerRows = containers(
+  cid + "|api|project\n" + String(repeating: "b", count: 64) + "|db|project\ninvalid|bad|project",
+  stats: cid + "|115MiB / 6GiB")
+precondition(
+  containerRows.count == 2 && containerRows.first?.memory == "115MiB"
+    && containerRows.last?.memory == nil)
+precondition(stopIDs(containerRows) == ["stop", cid, String(repeating: "b", count: 64)])
+for part in ["Docs", "node_modules", ".hidden", "Demo.app"] {
+  let dir = temp.appendingPathComponent(part)
+  try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+  let f = dir.appendingPathComponent("saved.txt")
+  try Data("x".utf8).write(to: f)
+  try FileManager.default.setAttributes(
+    [.modificationDate: now.addingTimeInterval(-45 * 86400)], ofItemAtPath: f.path)
+}
+let nested = try scan(temp, days: 30)
+precondition(
+  nested.count == 1 && nested.first?.id.deletingLastPathComponent().lastPathComponent == "Docs")

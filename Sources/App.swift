@@ -98,6 +98,7 @@ struct Mini: View {
   }
   func applicationDidFinishLaunching(_ notification: Notification) {
     menus()
+    updatePressure()
     let root = Root(model: model).environment(\.locale, Locale(identifier: "ru_RU"))
     mainWindow = NSWindow(contentViewController: NSHostingController(rootView: root))
     mainWindow.title = "MacCenter"
@@ -206,21 +207,34 @@ struct Mini: View {
       }
     }
   }
+  func updatePressure() {
+    let value = pressureLevel()
+    if model.pressure != value { model.pressure = value }
+    let warning = model.warning
+    item.button?.image = NSImage(
+      systemSymbolName: warning == nil
+        ? "waveform.path.ecg.rectangle" : "exclamationmark.triangle.fill",
+      accessibilityDescription: warning ?? "MacCenter")
+    item.button?.contentTintColor = warning == nil ? nil : (value == 4 ? .systemRed : .systemOrange)
+    item.button?.toolTip = warning ?? "MacCenter"
+  }
   func tick() {
+    if pressureLevel() != model.pressure { updatePressure() }
     let visible = mainWindow.occlusionState.contains(.visible) && !mainWindow.isMiniaturized
     let panel = notch.isVisible || widget.occlusionState.contains(.visible)
     let low = ProcessInfo.processInfo.isLowPowerModeEnabled
     let now = Date()
-    if (panel || visible && (model.page == .home || model.page == .pulse))
+    if (panel || visible && (model.page == .home || model.page == .dev || model.page == .pulse))
       && now.timeIntervalSince(lastSample) >= (low ? 5 : 1.5)
     {
       lastSample = now
       model.meter.sample()
     }
-    let active = visible && (model.page == .jobs || model.page == .home)
+    let active = visible && (model.page == .jobs || model.page == .dev || model.page == .home)
     if (panel || active) && now.timeIntervalSince(lastScan) >= (active && !low ? 10 : 45) {
       lastScan = now
       model.refresh()
+      if visible && model.page == .dev { model.developer.refresh() }
     }
     if visible && model.page == .audio || notch.isVisible || model.sound.mixing {
       model.sound.refresh()

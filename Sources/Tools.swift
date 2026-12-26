@@ -67,100 +67,121 @@ struct AudioPage: View {
   }
 }
 struct FilesPage: View {
-  @LocalState private var days = 30
-  @LocalState private var entries: [Download] = []
-  @LocalState private var active = false
-  @LocalState private var message: String?
-  @LocalState private var trash: Download?
-  @LocalState private var revision = 0
+  @ObservedObject var search: FileSearch
+  @LocalState private var trash: AgedFile?
+  @LocalState private var limit = 50
+  @LocalState private var query = ""
+  @LocalState private var largest = false
   var body: some View {
-    HStack {
-      Picker("Не открывались", selection: $days) {
-        ForEach([7, 14, 30, 60, 90, 180, 365], id: \.self) { Text("\($0) дн.").tag($0) }
-      }.fixedSize()
-      Spacer()
-      Button("Обновить") { revision += 1 }
-    }
-    Text(
-      "Файлы из папки «Загрузки» без подпапок. Если дата открытия неизвестна, указана дата изменения."
-    ).foregroundStyle(.secondary)
-    VStack(alignment: .leading, spacing: 10) {
-      if active {
-        ProgressView().frame(maxWidth: .infinity)
-      } else if let message {
-        ContentUnavailableView(
-          "Не удалось обработать загрузки", systemImage: "folder.badge.questionmark",
-          description: Text(message + " Проверьте доступ к папке «Загрузки» в настройках macOS."))
-      } else if entries.isEmpty {
-        ContentUnavailableView("Старых файлов нет", systemImage: "folder.badge.checkmark")
-      } else {
-        Text("Файлов: \(entries.count)  ·  " + bytes(entries.reduce(0) { $0 + $1.size })).font(
-          .headline)
-        LazyVStack(spacing: 0) {
-          ForEach(entries) { entry in
-            HStack {
-              Image(nsImage: NSWorkspace.shared.icon(forFile: entry.id.path)).resizable().frame(
-                width: 34, height: 34)
-              VStack(alignment: .leading, spacing: 4) {
-                Text(entry.id.lastPathComponent).lineLimit(1).truncationMode(.middle).help(
-                  entry.id.path)
-                Text(
-                  (entry.opened == nil ? "Изменён " : "Открыт ")
-                    + entry.last.formatted(date: .abbreviated, time: .omitted)
-                ).foregroundStyle(.secondary)
-              }
-              Spacer()
-              Text(bytes(entry.size))
-              Button {
-                NSWorkspace.shared.activateFileViewerSelecting([entry.id])
-              } label: {
-                Image(systemName: "magnifyingglass")
-              }.help("Показать в Finder")
-              Button {
-                trash = entry
-              } label: {
-                Image(systemName: "trash")
-              }.help("В Корзину")
-            }.padding(12)
-            Divider()
+    Block {
+      VStack(alignment: .leading, spacing: 14) {
+        HStack {
+          Button("Весь диск") { search.root = URL(fileURLWithPath: "/") }
+          Button("Загрузки") { search.root = URL.downloadsDirectory }
+          Button("Выбрать папку…") {
+            let picker = NSOpenPanel()
+            picker.canChooseFiles = false
+            picker.canChooseDirectories = true
+            picker.begin { response in
+              if response == .OK, let url = picker.url { search.root = url }
+            }
           }
-        }.background(
-          Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 14))
-      }
-    }.task(id: "\(revision)-\(days)") {
-      active = true
-      message = nil
-      let period = days
-      do {
-        let result = try await Task.detached(priority: .utility) {
-          try scan(URL.downloadsDirectory, days: period)
-        }.value
-        guard !Task.isCancelled else { return }
-        entries = result
-      } catch {
-        guard !Task.isCancelled else { return }
-        message = error.localizedDescription
-      }
-      active = false
+          Spacer()
+          Picker("Срок", selection: $search.days) {
+            ForEach([7, 14, 30, 60, 90, 180, 365], id: \.self) { Text("\($0) дн.").tag($0) }
+          }.fixedSize()
+        }.disabled(search.active)
+        HStack {
+          Label(
+            search.root.path == "/" ? "Внутренний диск" : search.root.path,
+            systemImage: search.root.path == "/" ? "internaldrive" : "folder"
+          ).lineLimit(1).truncationMode(.middle)
+          Spacer()
+          if search.active {
+            ProgressView().controlSize(.small)
+            Button("Остановить") { search.cancel() }
+          } else {
+            Button("Начать поиск") {
+              limit = 50
+              query = ""
+              search.start()
+            }.buttonStyle(.borderedProminent)
+          }
+        }
+      }.padding(16)
     }
-    .alert(
-      "Переместить в Корзину?",
-      isPresented: Binding(get: { trash != nil }, set: { if !$0 { trash = nil } }),
-      presenting: trash
-    ) { file in
-      Button("Отмена", role: .cancel) {}
-      Button("В Корзину", role: .destructive) {
-        do {
-          try file.trash()
-          entries.removeAll { $0.id == file.id }
-        } catch { message = error.localizedDescription }
+    .onChange(of: search.root) { search.clear() }.onChange(of: search.days) { search.clear() }
+    Text(
+      "Ищем файлы, которые давно не открывали и не меняли. Если дата открытия неизвестна, используем дату изменения. Системные и скрытые папки, пакеты приложений и зависимости пропускаются."
+    ).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    if search.active || search.progress.checked > 0 || search.progress.skipped > 0 {
+      Text(
+        "Проверено путей: \(search.progress.checked)   ·   Ошибок доступа или чтения: \(search.progress.skipped)"
+      ).foregroundStyle(.secondary).monospacedDigit()
+    }
+    if let message = search.message { Text(message) }
+    if let entries = search.entries {
+      HStack {
+        TextField("Поиск по имени или пути", text: $query).textFieldStyle(.roundedBorder)
+        Picker("Сортировка", selection: $largest) {
+          Text("По давности").tag(false)
+          Text("По размеру").tag(true)
+        }.labelsHidden().frame(width: 145)
       }
-    } message: { file in
-      Text(file.id.lastPathComponent)
+      let matches =
+        query.isEmpty
+        ? entries : entries.filter { $0.id.path.localizedCaseInsensitiveContains(query) }
+      let sorted = largest ? matches.sorted { $0.size > $1.size } : matches
+      Text("Найдено: \(matches.count)  ·  " + bytes(matches.reduce(0) { $0 + $1.size })).font(
+        .headline)
+      LazyVStack(spacing: 0) {
+        ForEach(sorted.prefix(limit)) { entry in
+          HStack {
+            VStack(alignment: .leading, spacing: 4) {
+              Text(entry.id.lastPathComponent).fontWeight(.medium).lineLimit(1).truncationMode(
+                .middle)
+              Text(entry.id.deletingLastPathComponent().path).lineLimit(1).truncationMode(.middle)
+                .foregroundStyle(.secondary).help(entry.id.path)
+              Text(
+                (entry.opened == nil ? "Изменён " : "Открыт ")
+                  + entry.last.formatted(date: .abbreviated, time: .omitted)
+              ).foregroundStyle(.secondary).font(.caption)
+            }
+            Spacer()
+            Text(bytes(entry.size)).fixedSize()
+            Button {
+              NSWorkspace.shared.activateFileViewerSelecting([entry.id])
+            } label: {
+              Image(systemName: "folder")
+            }.help("Показать в Finder")
+            Button {
+              trash = entry
+            } label: {
+              Image(systemName: "trash")
+            }.help("В Корзину")
+          }.padding(13)
+          Divider()
+        }
+      }.background(Color.surface, in: RoundedRectangle(cornerRadius: 14))
+        .alert(
+          "Переместить в Корзину?",
+          isPresented: Binding(get: { trash != nil }, set: { if !$0 { trash = nil } }),
+          presenting: trash
+        ) { file in
+          Button("Отмена", role: .cancel) {}
+          Button("В Корзину", role: .destructive) {
+            do {
+              try file.trash()
+              search.entries?.removeAll { $0.id == file.id }
+            } catch { search.message = error.localizedDescription }
+          }
+        } message: { file in
+          Text(file.id.path)
+        }
+      if matches.count > limit { Button("Показать ещё") { limit += 50 } }
     }
   }
 }
-
 struct ClipboardPage: View {
   @ObservedObject var clips: Clips
   @LocalState private var query = ""

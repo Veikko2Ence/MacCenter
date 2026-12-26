@@ -6,12 +6,14 @@ enum Page: String, CaseIterable, Identifiable {
   case jobs = "Процессы"
   case audio = "Звук"
   case clips = "Буфер обмена"
-  case files = "Загрузки"
+  case files = "Файлы"
   case profiles = "Профили"
   case settings = "Настройки"
+  case dev = "Dev Manager"
   var id: Self { self }
   var symbol: String {
     switch self {
+    case .dev: "shippingbox.fill"
     case .home: "square.grid.2x2.fill"
     case .pulse: "waveform.path.ecg"
     case .jobs: "terminal.fill"
@@ -24,6 +26,7 @@ enum Page: String, CaseIterable, Identifiable {
   }
   var tint: Color {
     switch self {
+    case .dev: .cyan
     case .home: .blue
     case .pulse: .pink
     case .jobs: .indigo
@@ -59,6 +62,15 @@ func bytes(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, c
     didSet {
       UserDefaults.standard.set(notch, forKey: "notch")
       panels()
+    }
+  }
+  let developer = Developer(), fileSearch = FileSearch()
+  @Published var pressure = pressureLevel()
+  var warning: String? {
+    switch pressure {
+    case 2: return "Повышенная нагрузка на ОЗУ"
+    case 4: return "Критическая нехватка ОЗУ"
+    default: return nil
     }
   }
   let clips = Clips(), sound = Sound()

@@ -45,7 +45,7 @@ struct Root: View {
           ForEach([Page.home, .pulse, .jobs, .audio]) { item in side(item) }
         }
         Section("Инструменты") {
-          ForEach([Page.clips, .files, .profiles]) { item in side(item) }
+          ForEach([Page.dev, .clips, .files, .profiles]) { item in side(item) }
         }
         Section { side(.settings) }
       }.listStyle(.sidebar).navigationSplitViewColumnWidth(min: 184, ideal: 206, max: 255)
@@ -75,6 +75,13 @@ struct Root: View {
           }
         }
         .padding(.horizontal, 26).padding(.vertical, 16)
+        if let warning = model.warning {
+          HStack {
+            Label(warning, systemImage: "exclamationmark.triangle.fill").fontWeight(.medium)
+            Spacer()
+            Button("Память") { model.page = .pulse }.buttonStyle(.link)
+          }.padding(.horizontal, 26).padding(.vertical, 9).background(Color.orange.opacity(0.16))
+        }
         Divider()
         ScrollView {
           VStack(alignment: .leading, spacing: 18) {
@@ -96,7 +103,8 @@ struct Root: View {
             case .pulse: Metrics(model: model, meter: model.meter, detail: true)
             case .jobs: JobPage(model: model)
             case .audio: AudioPage(sound: model.sound)
-            case .files: FilesPage()
+            case .dev: DevPage(model: model, dev: model.developer, meter: model.meter)
+            case .files: FilesPage(search: model.fileSearch)
             case .clips: ClipboardPage(clips: model.clips)
             case .profiles: ProfilesPage()
             case .settings: SettingsPage(model: model)
@@ -240,10 +248,11 @@ struct Metrics: View {
             }.padding(20)
           }
         }
+        MemoryRow(pulse: now)
         Text("Состояние Mac").font(.title3.bold())
         Block {
           row(
-            "memorychip", "Занято памяти", bytes(Int64(now.used)) + " из " + bytes(Int64(now.total))
+            "memorychip", "Занято памяти", memoryText(now.used) + " из " + memoryText(now.total)
           )
           Divider()
           row("battery.75percent", "Питание", now.battery)
@@ -359,6 +368,13 @@ struct JobList: View {
                     .lineLimit(1)
                 }
               }.font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
+              if model.page == .dev {
+                Text(
+                  "Работает "
+                    + Duration.seconds(Int(job.age)).formatted(
+                      .units(allowed: [.days, .hours, .minutes], width: .abbreviated))
+                ).foregroundStyle(.orange)
+              }
               if let dir = job.folder {
                 Text((dir as NSString).abbreviatingWithTildeInPath).foregroundStyle(.secondary)
                   .lineLimit(1).truncationMode(.middle)
@@ -366,7 +382,8 @@ struct JobList: View {
             }.frame(maxWidth: .infinity, alignment: .leading).help(job.executable)
             Text(String(format: "%.1f%%", job.cpu)).frame(width: 64, alignment: .trailing).help(
               "CPU")
-            Text(bytes(job.memory)).frame(width: 84, alignment: .trailing).help("Память")
+            Text(memoryText(UInt64(max(0, job.memory)))).frame(width: 84, alignment: .trailing)
+              .help("Память")
             Button {
               NSWorkspace.shared.activateFileViewerSelecting([
                 URL(fileURLWithPath: job.folder ?? job.executable)

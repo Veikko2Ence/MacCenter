@@ -20,22 +20,29 @@ struct Issue: LocalizedError {
   var errorDescription: String? { message }
 }
 
-func command(_ path: String, _ args: [String], allowEmpty: Bool = false) throws -> String {
+func command(_ path: String, _ args: [String], allowEmpty: Bool = false, timeout: Double = 8) throws
+  -> String
+{
   let process = Process()
   let pipe = Pipe()
   process.executableURL = URL(fileURLWithPath: path)
   process.arguments = args
-  process.environment = ["LC_ALL": "C"]
+  process.environment = [
+    "LC_ALL": "C", "HOME": NSHomeDirectory(),
+    "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+  ]
   process.standardOutput = pipe
   process.standardError = FileHandle.nullDevice
   try process.run()
-  DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 8) {
+  DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout) {
     if process.isRunning { process.terminate() }
   }
   let data = pipe.fileHandleForReading.readDataToEndOfFile()
   process.waitUntilExit()
   guard process.terminationStatus == 0 || (allowEmpty && process.terminationStatus == 1) else {
-    throw Issue("Не удалось получить список процессов. Повторите попытку.")
+    throw Issue(
+      "Не удалось выполнить \(URL(fileURLWithPath:path).lastPathComponent). Проверьте состояние службы и повторите попытку."
+    )
   }
   return String(decoding: data, as: UTF8.self)
 }
@@ -67,6 +74,7 @@ private func executablePath(_ pid: Int32) -> String? {
 struct MacProcess: Identifiable {
   let id: Int32, start: UInt64, name: String, executable: String, cpu: Double, memory: Int64,
     ports: [Int], folder: String?
+  var age: Double { max(0, Date().timeIntervalSince1970 - Double(start) / 1_000_000) }
   var priority: Int {
     if !canStop { return 3 }
     if ports.contains(where: {
