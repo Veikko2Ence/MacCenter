@@ -7,31 +7,6 @@ func webLink(_ raw: String) -> URL? {
   return url
 }
 
-struct Profile: Identifiable, Codable {
-  var id = UUID(), name = "", targets: [URL] = [], hide = false
-  var title: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
-  func run() throws {
-    let workspace = NSWorkspace.shared
-    for url in targets {
-      if url.isFileURL {
-        let kind = try url.resourceValues(forKeys: [.isDirectoryKey, .isApplicationKey])
-        guard kind.isDirectory == true || kind.isApplication == true else {
-          throw Issue("Недоступно: " + url.path)
-        }
-      } else if webLink(url.absoluteString) == nil {
-        throw Issue("Недопустимая ссылка.")
-      }
-    }
-    if hide {
-      for app in workspace.runningApplications
-      where app.activationPolicy == .regular && app.processIdentifier != getpid() { app.hide() }
-    }
-    for url in targets where !workspace.open(url) {
-      throw Issue("Не удалось открыть " + url.lastPathComponent)
-    }
-  }
-}
-
 struct Clip: Identifiable {
   let id = UUID(), date = Date()
   let text: String?, data: Data?, type: NSPasteboard.PasteboardType

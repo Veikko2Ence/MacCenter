@@ -25,6 +25,7 @@ struct Pulse {
   let cpu: Double, used: UInt64, total = ProcessInfo.processInfo.physicalMemory
   var ram: Double { Double(used) / Double(total) }
   let thermal: String
+  let hot: Bool
   let battery: String
   let totalDisk, freeDisk: Int64
   init(previous: Ticks) {
@@ -53,6 +54,7 @@ struct Pulse {
     ])
     totalDisk = Int64(disk?.volumeTotalCapacity ?? 0)
     freeDisk = Int64(disk?.volumeAvailableCapacity ?? 0)
+    hot = ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
     switch ProcessInfo.processInfo.thermalState {
     case .nominal: thermal = "В норме"
     case .fair: thermal = "Умеренный нагрев"
@@ -152,4 +154,33 @@ func pressureLevel() -> Int32 {
   var size = MemoryLayout.size(ofValue: level)
   _ = sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nil, 0)
   return level
+}
+
+struct Advice {
+  enum Kind { case memory, disk, heat }
+  let kind: Kind, title: String, tip: String
+}
+func advice(pressure: Int32, freeGB: Double?, hot: Bool) -> [Advice] {
+  var result = [Advice]()
+  if pressure == 2 || pressure == 4 {
+    result.append(
+      Advice(
+        kind: .memory,
+        title: pressure == 4 ? "Памяти почти не осталось" : "Mac требуется больше памяти",
+        tip: "Сохраните работу и закройте приложения или вкладки, которыми сейчас не пользуетесь."))
+  }
+  if let freeGB, freeGB < 10 {
+    result.append(
+      Advice(
+        kind: .disk, title: "На диске меньше 10 ГБ",
+        tip: "Посмотрите, какие файлы занимают место. Перед удалением проверьте, нужны ли они вам.")
+    )
+  }
+  if hot {
+    result.append(
+      Advice(
+        kind: .heat, title: "Mac сильно нагрелся",
+        tip: "Приостановите ресурсоёмкие задачи и дайте Mac остыть."))
+  }
+  return result
 }

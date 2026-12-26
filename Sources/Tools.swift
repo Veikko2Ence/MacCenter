@@ -22,7 +22,7 @@ struct AudioPage: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
       Block {
-        if sound.outputs.isEmpty { Text("Нет доступных выходов").padding() }
+        if sound.outputs.isEmpty { Text("Нет доступных устройств").padding() }
         ForEach(sound.outputs) { device in
           Button {
             sound.select(device.id)
@@ -40,7 +40,7 @@ struct AudioPage: View {
         Volume(sound: sound).padding()
       }
       HStack {
-        Text("Микшер приложений").font(.title3.bold())
+        Text("Громкость приложений").font(.title3.bold())
         Spacer()
         Button("Сбросить") { sound.reset() }
       }
@@ -236,118 +236,13 @@ struct ClipboardPage: View {
   }
 }
 
-struct ProfilesPage: View {
-  @AppStorage("profiles") private var data = Data()
-  @LocalState private var edit: Profile?
-  @LocalState private var problem: String?
-  private var profiles: [Profile] { (try? JSONDecoder().decode([Profile].self, from: data)) ?? [] }
-  func save(_ items: [Profile]) {
-    do { data = try JSONEncoder().encode(items) } catch { problem = error.localizedDescription }
-  }
-  var body: some View {
-    HStack {
-      Text("Открывайте нужные приложения, папки и ссылки вместе.").foregroundStyle(.secondary)
-      Spacer()
-      Button("Новый профиль") { edit = Profile() }.buttonStyle(.borderedProminent)
-    }.sheet(item: $edit) { profile in editor(profile) }
-    if profiles.isEmpty {
-      ContentUnavailableView(
-        "Создайте первый профиль", systemImage: "rectangle.3.group",
-        description: Text(
-          "Например, добавьте редактор, папку проекта и документацию в профиль «Разработка»."))
-    }
-    ForEach(profiles) { profile in
-      Block {
-        HStack {
-          Text(profile.title).font(.headline)
-          Spacer()
-          Button("Изменить") { edit = profile }
-          Button("Запустить") {
-            do { try profile.run() } catch { problem = error.localizedDescription }
-          }.buttonStyle(.borderedProminent)
-        }.padding()
-        Divider()
-        ForEach(profile.targets, id: \.self) { url in
-          Label(
-            url.isFileURL ? url.lastPathComponent : url.absoluteString,
-            systemImage: url.isFileURL ? "folder" : "link"
-          ).lineLimit(1).padding(.horizontal).padding(.vertical, 7)
-        }
-      }
-    }
-    if let problem { Text(problem).foregroundStyle(.red) }
-  }
-  func editor(_ profile: Profile) -> some View {
-    ProfileEditor(profile: profile, existing: profiles.contains { $0.id == profile.id }) { new in
-      var items = profiles.filter { $0.id != profile.id }
-      if let new { items.append(new) }
-      save(items)
-      edit = nil
-    }
-  }
-}
-
-struct ProfileEditor: View {
-  @Environment(\.dismiss) var dismiss
-  @LocalState var profile: Profile
-  let existing: Bool
-  let save: (Profile?) -> Void
-  @LocalState private var link = ""
-  @LocalState private var confirm = false
-  func add(_ url: URL) { if !profile.targets.contains(url) { profile.targets.append(url) } }
-  var body: some View {
-    VStack(alignment: .leading, spacing: 16) {
-      Text("Рабочий профиль").font(.title2.bold())
-      TextField("Название", text: $profile.name)
-      HStack {
-        Button("Приложения и папки…") {
-          let picker = NSOpenPanel()
-          picker.allowsMultipleSelection = true
-          picker.canChooseDirectories = true
-          picker.allowedContentTypes = [.applicationBundle, .folder]
-          if picker.runModal() == .OK { picker.urls.forEach(add) }
-        }
-        TextField("https://", text: $link)
-        Button("Добавить") {
-          if let url = webLink(link) {
-            add(url)
-            link = ""
-          }
-        }.disabled(webLink(link) == nil)
-      }
-      List(profile.targets, id: \.self) { url in
-        HStack {
-          Text(url.isFileURL ? url.path : url.absoluteString).lineLimit(1).truncationMode(.middle)
-          Spacer()
-          Button {
-            profile.targets.removeAll { $0 == url }
-          } label: {
-            Image(systemName: "minus.circle")
-          }.buttonStyle(.plain)
-        }
-      }
-      Toggle("Скрывать другие приложения при запуске", isOn: $profile.hide)
-      HStack {
-        if existing { Button("Удалить", role: .destructive) { confirm = true } }
-        Spacer()
-        Button("Отмена") { dismiss() }.keyboardShortcut(.cancelAction)
-        Button("Сохранить") { save(profile) }.keyboardShortcut(.defaultAction).disabled(
-          profile.title.isEmpty || profile.targets.isEmpty || !link.isEmpty)
-      }
-    }.padding(24).frame(width: 560, height: 420).alert("Удалить профиль?", isPresented: $confirm) {
-      Button("Удалить", role: .destructive) { save(nil) }
-      Button("Отмена", role: .cancel) {}
-    }
-  }
-}
-
 struct SettingsPage: View {
   @ObservedObject var model: Center
   var body: some View {
     Block {
       setting(
         "Виджет на рабочем столе",
-        "Показывает нагрузку и число серверов. Перетащите за заголовок, чтобы переместить.",
+        "Показывает нагрузку и свободное место на диске. Перетащите за заголовок, чтобы переместить.",
         $model.widget)
       Divider()
       setting(

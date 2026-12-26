@@ -37,18 +37,24 @@ struct Block<Content: View>: View {
 }
 
 struct Root: View {
+  @LocalState private var expanded = false
   @ObservedObject var model: Center
   var body: some View {
     NavigationSplitView {
       List(selection: $model.page) {
-        Section {
-          ForEach([Page.home, .pulse, .jobs, .audio]) { item in side(item) }
+        ForEach(Page.main) { item in side(item) }
+        Section(isExpanded: $expanded) {
+          ForEach(Page.technical) { item in side(item) }
+        } header: {
+          Text("Для разработчиков")
         }
-        Section("Инструменты") {
-          ForEach([Page.dev, .clips, .files, .profiles]) { item in side(item) }
+      }.listStyle(.sidebar).navigationSplitViewColumnWidth(min: 206, ideal: 224, max: 270)
+        .onChange(of: model.page, initial: true) {
+          if let page = model.page, Page.technical.contains(page) { expanded = true }
         }
-        Section { side(.settings) }
-      }.listStyle(.sidebar).navigationSplitViewColumnWidth(min: 184, ideal: 206, max: 255)
+        .onChange(of: expanded) {
+          if !expanded, let page = model.page, Page.technical.contains(page) { model.page = .home }
+        }
         .safeAreaInset(edge: .bottom) {
           HStack {
             Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 32, height: 32)
@@ -62,7 +68,7 @@ struct Root: View {
         HStack {
           Text(page.rawValue).font(.system(size: 26, weight: .bold))
           Spacer()
-          if page == .jobs || page == .home {
+          if page == .jobs {
             if let time = model.lastScan {
               Text(time, style: .time).foregroundStyle(.secondary).font(.callout)
             }
@@ -75,38 +81,25 @@ struct Root: View {
           }
         }
         .padding(.horizontal, 26).padding(.vertical, 16)
-        if let warning = model.warning {
+        if page != .home, let warning = model.warning {
           HStack {
             Label(warning, systemImage: "exclamationmark.triangle.fill").fontWeight(.medium)
             Spacer()
-            Button("Память") { model.page = .pulse }.buttonStyle(.link)
+            Button("Что делать?") { model.page = .home }.buttonStyle(.link)
           }.padding(.horizontal, 26).padding(.vertical, 9).background(Color.orange.opacity(0.16))
         }
         Divider()
         ScrollView {
           VStack(alignment: .leading, spacing: 18) {
             switch page {
-            case .home:
-              Metrics(model: model, meter: model.meter, detail: false)
-              HStack {
-                Text("Локальные серверы").font(.title3.bold())
-                Spacer()
-                Button("Все процессы") {
-                  model.serverOnly = false
-                  model.page = .jobs
-                }.buttonStyle(.link)
-              }
-              JobList(model: model, rows: Array(model.servers.prefix(5)), servers: true)
-              if model.servers.count > 5 {
-                Button("Показать все (\(model.servers.count))") { model.show(.jobs) }
-              }
-            case .pulse: Metrics(model: model, meter: model.meter, detail: true)
-            case .jobs: JobPage(model: model)
+            case .home: HomePage(model: model, meter: model.meter)
+            case .pulse: Metrics(meter: model.meter)
+            case .jobs: JobPage(model: model).onAppear { model.refresh() }
             case .audio: AudioPage(sound: model.sound)
             case .dev: DevPage(model: model, dev: model.developer, meter: model.meter)
             case .files: FilesPage(search: model.fileSearch)
             case .clips: ClipboardPage(clips: model.clips)
-            case .profiles: ProfilesPage()
+
             case .settings: SettingsPage(model: model)
             }
           }.frame(maxWidth: 920, alignment: .leading).padding(.horizontal, 26).padding(
@@ -192,96 +185,78 @@ struct Trace: View {
 }
 
 struct Metrics: View {
-  @ObservedObject var model: Center
+
   @ObservedObject var meter: Meter
-  let detail: Bool
+  @LocalState private var details = false
   var body: some View {
     if let now = meter.history.last {
       Block {
-        HStack(spacing: 20) {
-          graph("Процессор", "cpu", .blue, meter.history.map(\.cpu))
-          Divider()
-          graph("Память", "memorychip", .teal, meter.history.map(\.ram))
-        }.padding(18)
+        row("memorychip", "Занято памяти", memoryText(now.used) + " из " + memoryText(now.total))
+        ProgressView(value: now.ram).tint(.teal).padding(.horizontal, 16).padding(.bottom, 16)
         Divider()
-        HStack {
-          Image(systemName: "internaldrive")
-          Text("Диск")
-          Spacer()
-          Text("Свободно " + bytes(now.freeDisk) + " из " + bytes(now.totalDisk)).foregroundStyle(
-            .secondary)
-        }.padding(16)
+        row(
+          "internaldrive", "Свободно на диске",
+          now.totalDisk > 0 ? bytes(now.freeDisk) : "Нет данных")
+        Divider()
+        row("battery.75percent", "Питание", now.battery)
       }
-      if detail {
-        Text("Последние 60 измерений · в режиме энергосбережения обновляются реже").foregroundStyle(
-          .secondary)
-        if let battery = meter.battery {
-          Text("Аккумулятор").font(.title3.bold())
+      if let battery = meter.battery {
+        Text("Аккумулятор").font(.title3.bold())
+        Block {
+          HStack(spacing: 20) {
+            if let capacity = battery.capacity {
+              ZStack {
+                Circle().stroke(.secondary.opacity(0.15), lineWidth: 7)
+                Circle().trim(from: 0, to: Double(capacity) / 100).stroke(
+                  Color.mint, style: StrokeStyle(lineWidth: 7, lineCap: .round)
+                ).rotationEffect(.degrees(-90))
+                Text("\(capacity)%").font(.system(size: 18, weight: .semibold, design: .rounded))
+              }.frame(width: 74, height: 74)
+            }
+            VStack(alignment: .leading, spacing: 5) {
+              Text("Максимальная ёмкость").font(.headline)
+              Text(battery.estimated ? "Оценка по данным контроллера" : "По данным macOS")
+                .foregroundStyle(.secondary)
+              if let wear = battery.wear {
+                Text("Износ · \(wear)%").fontWeight(.medium)
+              } else {
+                Text("Нет данных о ёмкости")
+              }
+            }
+            Spacer()
+            if let cycles = battery.cycles {
+              VStack(alignment: .trailing) {
+                Text(String(cycles)).font(.title.bold())
+                Text("Циклы зарядки").foregroundStyle(.secondary)
+              }
+            }
+          }.padding(20)
+        }
+      }
+      DisclosureGroup("Подробные показатели", isExpanded: $details) {
+        VStack(spacing: 14) {
           Block {
             HStack(spacing: 20) {
-              if let capacity = battery.capacity {
-                ZStack {
-                  Circle().stroke(.secondary.opacity(0.15), lineWidth: 7)
-                  Circle().trim(from: 0, to: Double(capacity) / 100).stroke(
-                    Color.mint, style: StrokeStyle(lineWidth: 7, lineCap: .round)
-                  ).rotationEffect(.degrees(-90))
-                  Text("\(capacity)%").font(.system(size: 18, weight: .semibold, design: .rounded))
-                }.frame(width: 74, height: 74)
-              }
-              VStack(alignment: .leading, spacing: 5) {
-                Text("Максимальная ёмкость").font(.headline)
-                Text(battery.estimated ? "Оценка по данным контроллера" : "По данным macOS")
-                  .foregroundStyle(.secondary)
-                if let wear = battery.wear {
-                  Text("Износ · \(wear)%").fontWeight(.medium)
-                } else {
-                  Text("Нет данных о ёмкости")
-                }
-              }
-              Spacer()
-              if let cycles = battery.cycles {
-                VStack(alignment: .trailing) {
-                  Text(String(cycles)).font(.title.bold())
-                  Text("Циклы зарядки").foregroundStyle(.secondary)
-                }
-              }
-            }.padding(20)
+              graph("Процессор", "cpu", .blue, meter.history.map(\.cpu))
+              Divider()
+              graph("Память", "memorychip", .teal, meter.history.map(\.ram))
+            }.padding(18)
           }
-        }
-        MemoryRow(pulse: now)
-        Text("Состояние Mac").font(.title3.bold())
-        Block {
-          row(
-            "memorychip", "Занято памяти", memoryText(now.used) + " из " + memoryText(now.total)
-          )
-          Divider()
-          row("battery.75percent", "Питание", now.battery)
-          Divider()
-          row(
-            "leaf", "Энергосбережение",
-            ProcessInfo.processInfo.isLowPowerModeEnabled ? "Включено" : "Выключено")
-          Divider()
-          row("thermometer.medium", "Тепловое состояние", now.thermal)
-          Divider()
-          row(
-            "clock", "Время работы",
-            Duration.seconds(Int(ProcessInfo.processInfo.systemUptime)).formatted(
-              .units(allowed: [.days, .hours, .minutes], width: .abbreviated)))
-        }
-      } else {
-        HStack(spacing: 8) {
-          Image(systemName: "battery.75percent")
-          Text(now.battery)
-          if let wear = meter.battery?.wear {
-            Text("· Износ \(wear)%" + (meter.battery?.estimated == true ? " (оценка)" : ""))
+          MemoryRow(pulse: now)
+          Block {
+            row(
+              "leaf", "Энергосбережение",
+              ProcessInfo.processInfo.isLowPowerModeEnabled ? "Включено" : "Выключено")
+            Divider()
+            row("thermometer.medium", "Тепловое состояние", now.thermal)
+            Divider()
+            row(
+              "clock", "Время работы",
+              Duration.seconds(Int(ProcessInfo.processInfo.systemUptime)).formatted(
+                .units(allowed: [.days, .hours, .minutes], width: .abbreviated)))
           }
-          Spacer()
-          Image(systemName: "thermometer.medium")
-          Text(now.thermal)
-          Spacer()
-          Button("Подробнее") { model.page = .pulse }.buttonStyle(.link)
-        }.foregroundStyle(.secondary).padding(.horizontal, 4)
-      }
+        }.padding(.top, 12)
+      }.font(.headline)
     }
   }
   func row(_ icon: String, _ title: String, _ value: String) -> some View {
@@ -297,7 +272,7 @@ struct Metrics: View {
       Label(title, systemImage: symbol).font(.headline).foregroundStyle(color)
       Text(percent(values.last ?? 0)).font(.system(size: 32, weight: .medium, design: .rounded))
         .monospacedDigit()
-      Trace(values: values, color: color).frame(height: detail ? 130 : 64)
+      Trace(values: values, color: color).frame(height: 88)
     }.frame(maxWidth: .infinity)
   }
 }
@@ -409,5 +384,90 @@ struct JobList: View {
       }.background(Color.surface, in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(.quaternary))
     }
+  }
+}
+
+struct HomePage: View {
+  @ObservedObject var model: Center
+  @ObservedObject var meter: Meter
+  var body: some View {
+    if let now = meter.history.last {
+      let tips = advice(
+        pressure: model.pressure, freeGB: now.totalDisk > 0 ? Double(now.freeDisk) / 1e9 : nil,
+        hot: now.hot)
+      let complete = model.pressure != 0 && now.totalDisk > 0
+      Block {
+        HStack(spacing: 18) {
+          Image(
+            systemName: tips.isEmpty
+              ? (complete ? "checkmark.circle.fill" : "info.circle.fill")
+              : "exclamationmark.triangle.fill"
+          )
+          .font(.system(size: 44)).foregroundStyle(
+            tips.isEmpty ? (complete ? Color.mint : Color.blue) : Color.orange)
+          VStack(alignment: .leading, spacing: 6) {
+            Text(
+              tips.isEmpty
+                ? (complete ? "Всё в порядке" : "Состояние Mac") : "Стоит обратить внимание"
+            ).font(.title2.bold())
+            Text(
+              tips.isEmpty
+                ? (complete
+                  ? "Памяти и места на диске хватает. Сильного нагрева нет."
+                  : "Некоторые показатели пока недоступны.") : "Посмотрите рекомендации ниже."
+            ).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+          }
+        }.padding(20)
+        ForEach(tips.indices, id: \.self) { i in
+          let tip = tips[i]
+          Divider()
+          VStack(alignment: .leading, spacing: 6) {
+            Text(tip.title).font(.headline)
+            Text(tip.tip).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if tip.kind == .disk {
+              Button("Найти старые файлы") { model.page = .files }.buttonStyle(.link)
+            }
+          }.padding(16)
+        }
+        Divider()
+        HStack(spacing: 12) {
+          Image(systemName: "internaldrive").foregroundStyle(.secondary)
+          Text(now.totalDisk > 0 ? "Свободно " + bytes(now.freeDisk) : "Диск недоступен")
+          Spacer()
+          Image(systemName: "battery.75percent").foregroundStyle(.secondary)
+          Text(now.battery)
+        }.padding(16)
+      }
+      Text("Быстрые действия").font(.title3.bold())
+      Block {
+        shortcut(.files, "Найти старые файлы", "Посмотреть, что занимает место на диске")
+        Divider()
+        shortcut(.audio, "Настроить звук", "Выбрать динамики или наушники и изменить громкость")
+        Divider()
+        shortcut(
+          .clips, "Открыть буфер обмена", "Найти скопированный текст, ссылку или изображение")
+        Divider()
+        shortcut(
+          .pulse, "Проверить память и батарею",
+          "Узнать, сколько памяти занято и как изношен аккумулятор")
+      }
+    } else {
+      ProgressView("Проверяем состояние Mac…").padding()
+    }
+  }
+  func shortcut(_ page: Page, _ name: String, _ info: String) -> some View {
+    Button {
+      model.page = page
+    } label: {
+      HStack(spacing: 14) {
+        Tile(page: page)
+        VStack(alignment: .leading, spacing: 4) {
+          Text(name).font(.headline)
+          Text(info).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        Spacer()
+        Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+      }.padding(15).contentShape(Rectangle())
+    }.buttonStyle(.plain)
   }
 }

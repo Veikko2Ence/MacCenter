@@ -103,3 +103,7 @@ for part in ["Docs", "node_modules", ".hidden", "Demo.app"] {
 let nested = try scan(temp, days: 30)
 precondition(
   nested.count == 1 && nested.first?.id.deletingLastPathComponent().lastPathComponent == "Docs")
+
+precondition(advice(pressure: 1, freeGB: 25, hot: false).isEmpty)
+precondition(advice(pressure: 2, freeGB: 25, hot: false).first?.kind == .memory)
+precondition(advice(pressure: 1, freeGB: 4, hot: true).count == 2)

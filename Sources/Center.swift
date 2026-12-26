@@ -1,26 +1,38 @@
 import SwiftUI
 
 enum Page: String, CaseIterable, Identifiable {
-  case home = "Обзор"
-  case pulse = "Mac Pulse"
-  case jobs = "Процессы"
+  case home = "Главная"
+  case pulse = "Память и батарея"
+  case jobs = "Процессы и порты"
   case audio = "Звук"
   case clips = "Буфер обмена"
   case files = "Файлы"
-  case profiles = "Профили"
   case settings = "Настройки"
   case dev = "Dev Manager"
+  static let main: [Page] = [.home, .pulse, .files, .audio, .clips, .settings]
+  static let technical: [Page] = [.jobs, .dev]
+  var shortcut: String {
+    switch self {
+    case .home: "1"
+    case .pulse: "2"
+    case .jobs: "3"
+    case .audio: "4"
+    case .clips: "5"
+    case .files: "6"
+    case .settings: "8"
+    case .dev: "9"
+    }
+  }
   var id: Self { self }
   var symbol: String {
     switch self {
     case .dev: "shippingbox.fill"
-    case .home: "square.grid.2x2.fill"
+    case .home: "house.fill"
     case .pulse: "waveform.path.ecg"
     case .jobs: "terminal.fill"
     case .audio: "speaker.wave.2.fill"
     case .clips: "doc.on.clipboard.fill"
     case .files: "arrow.down.circle.fill"
-    case .profiles: "rectangle.3.group.fill"
     case .settings: "gearshape.fill"
     }
   }
@@ -33,7 +45,6 @@ enum Page: String, CaseIterable, Identifiable {
     case .audio: .orange
     case .clips: .purple
     case .files: .green
-    case .profiles: .teal
     case .settings: .gray
     }
   }

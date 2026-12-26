@@ -20,7 +20,7 @@ struct Mini: View {
       }
       if let now = meter.history.last {
         HStack(spacing: 22) {
-          stat("CPU", now.cpu, .cyan, meter.history.map(\.cpu))
+          stat("Процессор", now.cpu, .cyan, meter.history.map(\.cpu))
           stat("Память", now.ram, .mint, meter.history.map(\.ram))
         }
       }
@@ -28,9 +28,12 @@ struct Mini: View {
       Divider()
       HStack {
         Button {
-          model.show(.jobs)
+          model.show(.files)
         } label: {
-          Label("Серверы · \(model.servers.count)", systemImage: "terminal")
+          Label(
+            meter.history.last.map { "Свободно " + bytes($0.freeDisk) } ?? "Файлы",
+            systemImage: "internaldrive"
+          ).lineLimit(1)
         }
         Spacer()
         if notch {
@@ -153,8 +156,6 @@ struct Mini: View {
   }
   func updatePanels() {
     if model.widget {
-      lastScan = Date()
-      model.refresh()
       widget.orderFrontRegardless()
     } else {
       widget.orderOut(nil)
@@ -192,8 +193,7 @@ struct Mini: View {
           x: frame.midX - 85, y: frame.maxY - max(inset, 3), width: 170, height: max(inset, 3))
         if edge.contains(cursor), !notch.isVisible {
           model.sound.refresh()
-          lastScan = Date()
-          model.refresh()
+          model.meter.sample()
           let top = frame.maxY - inset
           notch.setFrameTopLeftPoint(NSPoint(x: frame.midX - notch.frame.width / 2, y: top))
           notch.orderFrontRegardless()
@@ -230,8 +230,8 @@ struct Mini: View {
       lastSample = now
       model.meter.sample()
     }
-    let active = visible && (model.page == .jobs || model.page == .dev || model.page == .home)
-    if (panel || active) && now.timeIntervalSince(lastScan) >= (active && !low ? 10 : 45) {
+    let active = visible && (model.page == .jobs || model.page == .dev)
+    if active && now.timeIntervalSince(lastScan) >= (low ? 45 : 10) {
       lastScan = now
       model.refresh()
       if visible && model.page == .dev { model.developer.refresh() }
@@ -245,8 +245,7 @@ struct Mini: View {
     }
   }
   @objc func show() {
-    lastScan = Date()
-    model.refresh()
+    model.meter.sample()
     mainWindow.deminiaturize(nil)
     mainWindow.makeKeyAndOrderFront(nil)
     NSApp.activate(ignoringOtherApps: true)
@@ -297,23 +296,28 @@ struct Mini: View {
       withTitle: "Свернуть", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
     let sections = NSMenu(title: "Разделы")
     bar.addItem(withTitle: sections.title, action: nil, keyEquivalent: "").submenu = sections
-    for (index, page) in Page.allCases.enumerated() {
-      let action = sections.addItem(
-        withTitle: page.rawValue, action: #selector(openPage(_:)), keyEquivalent: String(index + 1))
-      action.representedObject = page
-      action.target = self
+    func populate(_ menu: NSMenu, shortcuts: Bool) {
+      let advanced = NSMenu(title: "Для разработчиков")
+      for page in Page.main + Page.technical {
+        let parent = Page.technical.contains(page) ? advanced : menu
+        let option = parent.addItem(
+          withTitle: page.rawValue, action: #selector(openPage(_:)),
+          keyEquivalent: shortcuts ? page.shortcut : "")
+        option.representedObject = page
+        option.target = self
+        if !shortcuts {
+          option.image = NSImage(systemSymbolName: page.symbol, accessibilityDescription: nil)
+        }
+      }
+      menu.addItem(.separator())
+      menu.addItem(withTitle: advanced.title, action: nil, keyEquivalent: "").submenu = advanced
     }
+    populate(sections, shortcuts: true)
     item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     item.button?.image = NSImage(
       systemSymbolName: "waveform.path.ecg.rectangle", accessibilityDescription: "MacCenter")
     let menu = NSMenu()
-    for page in Page.allCases {
-      let option = menu.addItem(
-        withTitle: page.rawValue, action: #selector(openPage(_:)), keyEquivalent: "")
-      option.representedObject = page
-      option.image = NSImage(systemSymbolName: page.symbol, accessibilityDescription: nil)
-      option.target = self
-    }
+    populate(menu, shortcuts: false)
     menu.addItem(.separator())
     menu.addItem(
       withTitle: "Показать / скрыть виджет", action: #selector(toggleWidget), keyEquivalent: ""
