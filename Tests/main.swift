@@ -4,7 +4,8 @@ import Foundation
 let ports = listeners("p123\nn*:3000\nn[::1]:3000\nn127.0.0.1:8080\np456\nn*:9000\n")
 precondition(ports == [123: [3000, 8080], 456: [9000]])
 let server = Process()
-server.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+server.executableURL = URL(
+  fileURLWithPath: ProcessInfo.processInfo.environment["TEST_PYTHON"] ?? "/usr/bin/python3")
 server.arguments = ["-m", "http.server", "0", "--bind", "127.0.0.1", "--directory", ".build"]
 server.standardOutput = FileHandle.nullDevice
 try server.run()
@@ -45,7 +46,10 @@ let reading = Pulse(previous: ticks)
 precondition((0...1).contains(reading.cpu) && reading.ram > 0 && reading.ram <= 1)
 precondition(reading.totalDisk > reading.freeDisk && reading.freeDisk > 0)
 let sound = Sound()
-sound.refresh()
+for _ in 0..<100 { sound.refresh() }
+let deadline = Date().addingTimeInterval(4)
+while sound.busy && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+precondition(!sound.busy)
 precondition(!sound.outputs.isEmpty && sound.current != 0)
 precondition(sound.outputs.contains { $0.id == sound.current })
 var samples: [Float] = [1, -1, 0.5, -0.5]
@@ -66,3 +70,16 @@ for i in 0...100 {
   clips.read(board)
 }
 precondition(clips.items.count == 100 && clips.items.first?.text == "line 100")
+let intel = BatteryHealth(
+  system: nil, values: ["DesignCapacity": 5000, "MaxCapacity": 4100, "CycleCount": 812])
+precondition(intel.wear == 18 && intel.estimated && intel.cycles == 812)
+precondition(
+  BatteryHealth(system: 98, values: ["DesignCapacity": 4629, "NominalChargeCapacity": 4458]).wear
+    == 2)
+precondition(
+  BatteryHealth(system: nil, values: ["MaxCapacity": 100, "DesignCapacity": 5000]).wear == nil)
+precondition(
+  BatteryHealth(system: nil, values: ["MaxCapacity": 5050, "DesignCapacity": 5000]).wear == 0)
+if let actual = BatteryHealth.read() {
+  print("Battery", actual.capacity as Any, actual.estimated, actual.cycles as Any)
+}

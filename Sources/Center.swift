@@ -41,7 +41,7 @@ func bytes(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, c
 
 @MainActor final class Center: ObservableObject {
   @Published var page: Page? = .home
-  @Published var history: [Pulse] = []
+  let meter = Meter()
   @Published var processes: [MacProcess] = []
   @Published var loading = false
   @Published var problem: String?
@@ -64,7 +64,7 @@ func bytes(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, c
   let clips = Clips(), sound = Sound()
   var showWindow: () -> Void = {}
   var panels: () -> Void = {}
-  private var ticks = Ticks()
+
   var servers: [MacProcess] {
     processes.filter { !$0.ports.isEmpty }.sorted { $0.priority < $1.priority }
   }
@@ -72,11 +72,6 @@ func bytes(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, c
     if destination == .jobs { serverOnly = true }
     page = destination
     showWindow()
-  }
-  func sample() {
-    let value = Pulse(previous: ticks)
-    ticks = value.ticks
-    history = Array((history + [value]).suffix(60))
   }
   func refresh() {
     guard !loading else { return }
@@ -103,3 +98,26 @@ func bytes(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, c
   }
 }
 typealias LocalState<Value> = SwiftUI.State<Value>
+
+@MainActor final class Meter: ObservableObject {
+  @Published var history: [Pulse] = []
+  @Published var battery: BatteryHealth?
+  private var ticks = Ticks()
+  private var checked = Date.distantPast
+  private var sampling = false
+  func sample() {
+    guard !sampling else { return }
+    sampling = true
+    let old = ticks
+    Task {
+      let value = await Task.detached(priority: .utility) { Pulse(previous: old) }.value
+      ticks = value.ticks
+      history = Array((history + [value]).suffix(60))
+      sampling = false
+    }
+    if Date().timeIntervalSince(checked) > 1800 {
+      checked = Date()
+      Task { battery = await Task.detached(priority: .utility) { BatteryHealth.read() }.value }
+    }
+  }
+}

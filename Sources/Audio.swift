@@ -141,21 +141,21 @@ private final class Mixer {
   deinit { close() }
 }
 
-struct Output: Identifiable { let id: UInt32, name: String }
-struct Player: Identifiable { let id: String, name: String, processes: [UInt32] }
-final class Sound: ObservableObject {
-  @Published var current: UInt32 = 0
-  @Published var outputs: [Output] = []
-  @Published var volume: Float?
-  @Published var players: [Player] = []
-  @Published var error: String?
-  @Published var muted = false
+struct Output: Identifiable, Equatable { let id: UInt32, name: String }
+struct Player: Identifiable, Equatable { let id: String, name: String, processes: [UInt32] }
+private final class AudioEngine {
+  var current: UInt32 = 0
+  var outputs: [Output] = []
+  var volume: Float?
+  var players: [Player] = []
+  var error: String?
+  var muted = false
   private var mixes: [String: Mixer] = [:]
   var mixing: Bool { !mixes.isEmpty }
   func reset() {
     for mix in mixes.values { mix.close() }
     mixes.removeAll()
-    objectWillChange.send()
+
   }
   func refresh() {
     let next = property(systemID, kAudioHardwarePropertyDefaultOutputDevice, UInt32(0)) ?? 0
@@ -200,6 +200,10 @@ final class Sound: ObservableObject {
     players = updated
   }
   func select(_ device: UInt32) {
+    guard property(systemID, kAudioHardwarePropertyDefaultOutputDevice, UInt32(0)) != device else {
+      refresh()
+      return
+    }
     do {
       reset()
       try write(systemID, kAudioHardwarePropertyDefaultOutputDevice, device)
@@ -218,6 +222,7 @@ final class Sound: ObservableObject {
   }
   func gain(_ player: Player) -> Float { mixes[player.id]?.gain ?? 1 }
   func adjust(_ player: Player, _ gain: Float) {
+    guard players.contains(player) else { return }
     if gain >= 1 {
       mixes.removeValue(forKey: player.id)?.close()
     } else if let mix = mixes[player.id] {
@@ -233,6 +238,61 @@ final class Sound: ObservableObject {
         self.error = error.localizedDescription
       }
     }
-    objectWillChange.send()
+
+  }
+}
+
+// One queue owns all HAL resources. Keep device enumeration and tap teardown off the UI thread.
+private struct AudioState: Equatable {
+  var current: UInt32 = 0, outputs: [Output] = [], volume: Float?, players: [Player] = [],
+    muted = false, mixing = false, gains: [String: Float] = [:]
+}
+final class Sound: ObservableObject {
+  private let queue = DispatchQueue(label: "MacCenter.audio", qos: .userInitiated)
+  private let engine = AudioEngine()
+  @Published private var state = AudioState()
+  private var pending = 0
+  var busy: Bool { pending > 0 }
+  var current: UInt32 { state.current }
+  var outputs: [Output] { state.outputs }
+  var volume: Float? { state.volume }
+  var players: [Player] { state.players }
+  var muted: Bool { state.muted }
+  var mixing: Bool { state.mixing }
+  var error: String?
+  func gain(_ player: Player) -> Float { state.gains[player.id] ?? 1 }
+  private func submit(_ action: @escaping (AudioEngine) -> Void) {
+    pending += 1
+    queue.async { [self] in
+      action(engine)
+      let snapshot = AudioState(
+        current: engine.current, outputs: engine.outputs, volume: engine.volume,
+        players: engine.players, muted: engine.muted, mixing: engine.mixing,
+        gains: Dictionary(uniqueKeysWithValues: engine.players.map { ($0.id, engine.gain($0)) }))
+      let issue = engine.error
+      engine.error = nil
+      DispatchQueue.main.async { [self] in
+        pending -= 1
+        if let issue { error = issue }
+        if !busy && state != snapshot { state = snapshot }
+      }
+    }
+  }
+  func refresh() { if !busy { submit { $0.refresh() } } }
+  func select(_ device: UInt32) { submit { $0.select(device) } }
+  func close(_ completion: @escaping () -> Void) {
+    queue.async { [self] in
+      engine.reset()
+      DispatchQueue.main.async { completion() }
+    }
+  }
+  func reset() { submit { $0.reset() } }
+  func setVolume(_ value: Float) {
+    state.volume = value
+    submit { $0.setVolume(value) }
+  }
+  func adjust(_ player: Player, _ gain: Float) {
+    state.gains[player.id] = gain
+    submit { $0.adjust(player, gain) }
   }
 }

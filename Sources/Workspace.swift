@@ -39,8 +39,10 @@ struct Clip: Identifiable {
 }
 final class Clips: ObservableObject {
   @Published var items: [Clip] = []
+  var onToggle: (() -> Void)?
   @Published var enabled = UserDefaults.standard.bool(forKey: "clipboard") {
     didSet {
+      onToggle?()
       UserDefaults.standard.set(enabled, forKey: "clipboard")
       last = NSPasteboard.general.changeCount
     }

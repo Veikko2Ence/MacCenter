@@ -22,9 +22,20 @@ struct AudioPage: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
       Block {
-        Picker("Аудиовыход", selection: Binding(get: { sound.current }, set: sound.select)) {
-          ForEach(sound.outputs) { Text($0.name).tag($0.id) }
-        }.padding()
+        if sound.outputs.isEmpty { Text("Нет доступных выходов").padding() }
+        ForEach(sound.outputs) { device in
+          Button {
+            sound.select(device.id)
+          } label: {
+            HStack(spacing: 12) {
+              Image(systemName: device.id == sound.current ? "checkmark.circle.fill" : "circle")
+                .foregroundStyle(device.id == sound.current ? Color.accentColor : Color.secondary)
+              Text(device.name).fontWeight(.medium)
+              Spacer()
+              if device.id == sound.current { Text("Активен").foregroundStyle(.secondary) }
+            }.padding(16).contentShape(Rectangle())
+          }.buttonStyle(.plain)
+        }
         Divider()
         Volume(sound: sound).padding()
       }

@@ -1,5 +1,18 @@
 import SwiftUI
 
+extension Color {
+  static let graphite = Color(
+    nsColor: NSColor(name: nil) { appearance in
+      appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        ? NSColor(srgbRed: 0.067, green: 0.071, blue: 0.085, alpha: 1) : .windowBackgroundColor
+    })
+  static let surface = Color(
+    nsColor: NSColor(name: nil) { appearance in
+      appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        ? NSColor(srgbRed: 0.101, green: 0.11, blue: 0.133, alpha: 1) : .controlBackgroundColor
+    })
+}
+
 struct Tile: View {
   let page: Page
   var body: some View {
@@ -16,7 +29,7 @@ struct Block<Content: View>: View {
     VStack(alignment: .leading, spacing: 0) { content }
       .frame(maxWidth: .infinity, alignment: .leading)
       .background(
-        Color(nsColor: .controlBackgroundColor).opacity(0.82),
+        Color.surface,
         in: RoundedRectangle(cornerRadius: 14)
       )
       .overlay(RoundedRectangle(cornerRadius: 14).stroke(.quaternary))
@@ -45,49 +58,55 @@ struct Root: View {
         }
     } detail: {
       let page = model.page ?? .home
-      ScrollView {
-        VStack(alignment: .leading, spacing: 18) {
-          HStack {
-            Text(page.rawValue).font(.system(size: 26, weight: .bold))
-            Spacer()
-            if page == .jobs || page == .home {
-              if let time = model.lastScan {
-                Text(time, style: .time).foregroundStyle(.secondary).font(.callout)
+      VStack(spacing: 0) {
+        HStack {
+          Text(page.rawValue).font(.system(size: 26, weight: .bold))
+          Spacer()
+          if page == .jobs || page == .home {
+            if let time = model.lastScan {
+              Text(time, style: .time).foregroundStyle(.secondary).font(.callout)
+            }
+            Button {
+              model.refresh()
+            } label: {
+              Image(systemName: "arrow.clockwise")
+            }.buttonStyle(.borderless).help("Обновить процессы").keyboardShortcut("r").disabled(
+              model.loading)
+          }
+        }
+        .padding(.horizontal, 26).padding(.vertical, 16)
+        Divider()
+        ScrollView {
+          VStack(alignment: .leading, spacing: 18) {
+            switch page {
+            case .home:
+              Metrics(model: model, meter: model.meter, detail: false)
+              HStack {
+                Text("Локальные серверы").font(.title3.bold())
+                Spacer()
+                Button("Все процессы") {
+                  model.serverOnly = false
+                  model.page = .jobs
+                }.buttonStyle(.link)
               }
-              Button {
-                model.refresh()
-              } label: {
-                Image(systemName: "arrow.clockwise")
-              }.buttonStyle(.borderless).help("Обновить процессы").keyboardShortcut("r").disabled(
-                model.loading)
+              JobList(model: model, rows: Array(model.servers.prefix(5)), servers: true)
+              if model.servers.count > 5 {
+                Button("Показать все (\(model.servers.count))") { model.show(.jobs) }
+              }
+            case .pulse: Metrics(model: model, meter: model.meter, detail: true)
+            case .jobs: JobPage(model: model)
+            case .audio: AudioPage(sound: model.sound)
+            case .files: FilesPage()
+            case .clips: ClipboardPage(clips: model.clips)
+            case .profiles: ProfilesPage()
+            case .settings: SettingsPage(model: model)
             }
-          }
-          switch page {
-          case .home:
-            Metrics(model: model, detail: false)
-            HStack {
-              Text("Локальные серверы").font(.title3.bold())
-              Spacer()
-              Button("Все процессы") {
-                model.serverOnly = false
-                model.page = .jobs
-              }.buttonStyle(.link)
-            }
-            JobList(model: model, rows: Array(model.servers.prefix(5)), servers: true)
-            if model.servers.count > 5 {
-              Button("Показать все (\(model.servers.count))") { model.show(.jobs) }
-            }
-          case .pulse: Metrics(model: model, detail: true)
-          case .jobs: JobPage(model: model)
-          case .audio: AudioPage(sound: model.sound)
-          case .files: FilesPage()
-          case .clips: ClipboardPage(clips: model.clips)
-          case .profiles: ProfilesPage()
-          case .settings: SettingsPage(model: model)
-          }
-        }.frame(maxWidth: 920, alignment: .leading).padding(.horizontal, 26).padding(.vertical, 20)
+          }.frame(maxWidth: 920, alignment: .leading).padding(.horizontal, 26).padding(
+            .vertical, 20
+          )
           .frame(maxWidth: .infinity)
-      }.id(page).background(Color(nsColor: .windowBackgroundColor))
+        }.id(page)
+      }.background(Color.graphite)
     }
     .frame(minWidth: 840, minHeight: 560)
     .alert(
@@ -166,14 +185,15 @@ struct Trace: View {
 
 struct Metrics: View {
   @ObservedObject var model: Center
+  @ObservedObject var meter: Meter
   let detail: Bool
   var body: some View {
-    if let now = model.history.last {
+    if let now = meter.history.last {
       Block {
         HStack(spacing: 20) {
-          graph("Процессор", "cpu", .blue, model.history.map(\.cpu))
+          graph("Процессор", "cpu", .blue, meter.history.map(\.cpu))
           Divider()
-          graph("Память", "memorychip", .teal, model.history.map(\.ram))
+          graph("Память", "memorychip", .teal, meter.history.map(\.ram))
         }.padding(18)
         Divider()
         HStack {
@@ -185,7 +205,41 @@ struct Metrics: View {
         }.padding(16)
       }
       if detail {
-        Text("До 2 минут истории · обновление каждые 2 секунды").foregroundStyle(.secondary)
+        Text("Последние 60 измерений · в режиме энергосбережения обновляются реже").foregroundStyle(
+          .secondary)
+        if let battery = meter.battery {
+          Text("Аккумулятор").font(.title3.bold())
+          Block {
+            HStack(spacing: 20) {
+              if let capacity = battery.capacity {
+                ZStack {
+                  Circle().stroke(.secondary.opacity(0.15), lineWidth: 7)
+                  Circle().trim(from: 0, to: Double(capacity) / 100).stroke(
+                    Color.mint, style: StrokeStyle(lineWidth: 7, lineCap: .round)
+                  ).rotationEffect(.degrees(-90))
+                  Text("\(capacity)%").font(.system(size: 18, weight: .semibold, design: .rounded))
+                }.frame(width: 74, height: 74)
+              }
+              VStack(alignment: .leading, spacing: 5) {
+                Text("Максимальная ёмкость").font(.headline)
+                Text(battery.estimated ? "Оценка по данным контроллера" : "По данным macOS")
+                  .foregroundStyle(.secondary)
+                if let wear = battery.wear {
+                  Text("Износ · \(wear)%").fontWeight(.medium)
+                } else {
+                  Text("Нет данных о ёмкости")
+                }
+              }
+              Spacer()
+              if let cycles = battery.cycles {
+                VStack(alignment: .trailing) {
+                  Text(String(cycles)).font(.title.bold())
+                  Text("Циклы зарядки").foregroundStyle(.secondary)
+                }
+              }
+            }.padding(20)
+          }
+        }
         Text("Состояние Mac").font(.title3.bold())
         Block {
           row(
@@ -193,6 +247,10 @@ struct Metrics: View {
           )
           Divider()
           row("battery.75percent", "Питание", now.battery)
+          Divider()
+          row(
+            "leaf", "Энергосбережение",
+            ProcessInfo.processInfo.isLowPowerModeEnabled ? "Включено" : "Выключено")
           Divider()
           row("thermometer.medium", "Тепловое состояние", now.thermal)
           Divider()
@@ -205,6 +263,9 @@ struct Metrics: View {
         HStack(spacing: 8) {
           Image(systemName: "battery.75percent")
           Text(now.battery)
+          if let wear = meter.battery?.wear {
+            Text("· Износ \(wear)%" + (meter.battery?.estimated == true ? " (оценка)" : ""))
+          }
           Spacer()
           Image(systemName: "thermometer.medium")
           Text(now.thermal)
@@ -236,6 +297,7 @@ struct JobPage: View {
   @ObservedObject var model: Center
   @LocalState private var query = ""
   @LocalState private var sortByMemory = false
+  @LocalState private var limit = 40
   var body: some View {
     Picker("Показать", selection: $model.serverOnly) {
       Text("Серверы (\(model.servers.count))").tag(true)
@@ -259,9 +321,11 @@ struct JobPage: View {
           || "\(job.name) \(job.id) \(job.ports) \(job.folder ?? "")"
             .localizedCaseInsensitiveContains(query)
       }
-    JobList(
-      model: model, rows: sortByMemory ? filtered.sorted { $0.memory > $1.memory } : filtered,
-      servers: model.serverOnly)
+    let ordered = sortByMemory ? filtered.sorted { $0.memory > $1.memory } : filtered
+    JobList(model: model, rows: Array(ordered.prefix(limit)), servers: model.serverOnly)
+    if ordered.count > limit {
+      Button("Показать ещё · осталось " + String(ordered.count - limit)) { limit += 40 }
+    }
   }
 }
 
@@ -290,7 +354,8 @@ struct JobList: View {
               HStack(spacing: 5) {
                 Text("PID \(String(job.id))").fixedSize()
                 if !job.ports.isEmpty {
-                  Text(job.ports.map { ":\($0)" }.joined(separator: "  ")).foregroundStyle(.blue)
+                  Text(job.ports.map { ":\($0)" }.joined(separator: "  ")).textSelection(.enabled)
+                    .foregroundStyle(.blue)
                     .lineLimit(1)
                 }
               }.font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
@@ -302,29 +367,29 @@ struct JobList: View {
             Text(String(format: "%.1f%%", job.cpu)).frame(width: 64, alignment: .trailing).help(
               "CPU")
             Text(bytes(job.memory)).frame(width: 84, alignment: .trailing).help("Память")
-            Menu {
-              ForEach(job.ports, id: \.self) { port in
-                Button("Скопировать localhost:\(port)") {
-                  let board = NSPasteboard.general
-                  board.clearContents()
-                  board.setString("localhost:\(port)", forType: .string)
+            Button {
+              NSWorkspace.shared.activateFileViewerSelecting([
+                URL(fileURLWithPath: job.folder ?? job.executable)
+              ])
+            } label: {
+              Image(systemName: "folder")
+            }.buttonStyle(.borderless).help("Показать в Finder")
+              .contextMenu {
+                ForEach(job.ports, id: \.self) { port in
+                  Button("Скопировать localhost:\(port)") {
+                    let board = NSPasteboard.general
+                    board.clearContents()
+                    board.setString("localhost:\(port)", forType: .string)
+                  }
                 }
               }
-              Button("Показать в Finder") {
-                NSWorkspace.shared.activateFileViewerSelecting([
-                  URL(fileURLWithPath: job.folder ?? job.executable)
-                ])
-              }
-            } label: {
-              Image(systemName: "ellipsis.circle")
-            }.menuStyle(.borderlessButton).fixedSize()
             Button(servers ? "Остановить" : "Завершить") { model.stopping = job }.disabled(
               !job.canStop
             ).help(job.canStop ? "Запросить завершение" : "Защищённый процесс")
           }.monospacedDigit().padding(13)
           if job.id != rows.last?.id { Divider() }
         }
-      }.background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 14))
+      }.background(Color.surface, in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(.quaternary))
     }
   }

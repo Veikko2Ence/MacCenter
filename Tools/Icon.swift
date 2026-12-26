@@ -5,30 +5,42 @@ image.lockFocus()
 let shape = NSBezierPath(
   roundedRect: NSRect(x: 88, y: 88, width: 848, height: 848), xRadius: 192, yRadius: 192)
 NSGradient(colors: [
-  NSColor(srgbRed: 0.23, green: 0.83, blue: 1, alpha: 1),
-  NSColor(srgbRed: 0.03, green: 0.4, blue: 0.99, alpha: 1),
-  NSColor(srgbRed: 0.15, green: 0.12, blue: 0.68, alpha: 1),
-])!.draw(in: shape, angle: -75)
-NSColor.white.withAlphaComponent(0.35).setStroke()
-shape.lineWidth = 7
+  NSColor(srgbRed: 0.19, green: 0.28, blue: 0.41, alpha: 1),
+  NSColor(srgbRed: 0.07, green: 0.095, blue: 0.16, alpha: 1),
+  NSColor(srgbRed: 0.025, green: 0.04, blue: 0.085, alpha: 1),
+])!.draw(in: shape, angle: -65)
+NSColor.white.withAlphaComponent(0.26).setStroke()
+shape.lineWidth = 9
 shape.stroke()
-let ring = NSBezierPath()
-ring.appendArc(
-  withCenter: NSPoint(x: 512, y: 512), radius: 301, startAngle: 212, endAngle: -32, clockwise: true)
-ring.lineCapStyle = .round
-ring.lineWidth = 58
-NSColor.white.withAlphaComponent(0.75).setStroke()
-ring.stroke()
-let trace = NSBezierPath()
-trace.move(to: NSPoint(x: 212, y: 477))
-for (x, y) in [(372, 477), (457, 670), (560, 329), (639, 477), (812, 477)] {
-  trace.line(to: NSPoint(x: x, y: y))
+let mark = NSBezierPath()
+mark.move(to: NSPoint(x: 193, y: 383))
+for (x, y) in [(292, 383), (371, 695), (511, 329), (652, 695), (732, 383), (831, 383)] {
+  mark.line(to: NSPoint(x: x, y: y))
 }
-trace.lineWidth = 66
-trace.lineJoinStyle = .round
-trace.lineCapStyle = .round
-NSColor.white.setStroke()
-trace.stroke()
+mark.lineWidth = 82
+mark.lineJoinStyle = .round
+mark.lineCapStyle = .round
+let ctx = NSGraphicsContext.current!.cgContext
+ctx.saveGState()
+ctx.setShadow(
+  offset: CGSize(width: 0, height: -10), blur: 44,
+  color: NSColor.systemCyan.withAlphaComponent(0.5).cgColor)
+NSColor.cyan.setStroke()
+mark.stroke()
+ctx.restoreGState()
+ctx.addPath(mark.cgPath)
+ctx.setLineWidth(mark.lineWidth)
+ctx.setLineJoin(.round)
+ctx.setLineCap(.round)
+ctx.replacePathWithStrokedPath()
+ctx.clip()
+NSGradient(colors: [
+  NSColor(srgbRed: 0.21, green: 0.55, blue: 1, alpha: 1),
+  NSColor(srgbRed: 0.38, green: 0.97, blue: 1, alpha: 1),
+  NSColor(srgbRed: 0.33, green: 1, blue: 0.72, alpha: 1),
+])!.draw(
+  from: NSPoint(x: 192, y: 360), to: NSPoint(x: 830, y: 665),
+  options: [.drawsBeforeStartingLocation, .drawsAfterEndingLocation])
 image.unlockFocus()
 for scale in [1, 2] {
   for size in [16, 32, 128, 256, 512] {

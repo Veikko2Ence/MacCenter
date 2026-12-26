@@ -20,7 +20,7 @@ struct Issue: LocalizedError {
   var errorDescription: String? { message }
 }
 
-private func command(_ path: String, _ args: [String], allowEmpty: Bool = false) throws -> String {
+func command(_ path: String, _ args: [String], allowEmpty: Bool = false) throws -> String {
   let process = Process()
   let pipe = Pipe()
   process.executableURL = URL(fileURLWithPath: path)
@@ -29,6 +29,9 @@ private func command(_ path: String, _ args: [String], allowEmpty: Bool = false)
   process.standardOutput = pipe
   process.standardError = FileHandle.nullDevice
   try process.run()
+  DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 8) {
+    if process.isRunning { process.terminate() }
+  }
   let data = pipe.fileHandleForReading.readDataToEndOfFile()
   process.waitUntilExit()
   guard process.terminationStatus == 0 || (allowEmpty && process.terminationStatus == 1) else {

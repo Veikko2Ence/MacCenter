@@ -73,3 +73,64 @@ struct Pulse {
     return "От сети"
   }
 }
+
+struct BatteryHealth {
+  let capacity: Int?, cycles: Int?, estimated: Bool
+  var wear: Int? { capacity.map { 100 - $0 } }
+  init(system: Int?, values: [String: Int]) {
+    cycles = values["CycleCount"].flatMap { $0 >= 0 ? $0 : nil }
+    if let system, (1...100).contains(system) {
+      capacity = system
+      estimated = false
+      return
+    }
+    estimated = true
+    // A normalized MaxCapacity of 100 cannot be compared to mAh.
+    guard let design = values["DesignCapacity"], design > 100,
+      let full = ["NominalChargeCapacity", "AppleRawMaxCapacity", "MaxCapacity"].compactMap({
+        values[$0]
+      }).first(where: { $0 > 100 && Double($0) <= Double(design) * 1.25 })
+    else {
+      capacity = nil
+      return
+    }
+    capacity = min(100, Int((100 * Double(full) / Double(design)).rounded()))
+  }
+  static func read() -> BatteryHealth? {
+    let service = IOServiceGetMatchingService(
+      kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
+    guard service != 0 else { return nil }
+    defer { IOObjectRelease(service) }
+    var values: [String: Int] = [:]
+    for name in [
+      "CycleCount", "DesignCapacity", "NominalChargeCapacity", "AppleRawMaxCapacity", "MaxCapacity",
+    ] {
+      values[name] =
+        IORegistryEntryCreateCFProperty(service, name as CFString, nil, 0)?.takeRetainedValue()
+        as? Int
+    }
+    var system: Int?
+    var tool = "/usr/sbin/system_profiler"
+    var args = ["SPPowerDataType", "-json"]
+    #if arch(x86_64)
+      // Under Rosetta the Intel reporter omits Apple's maximum capacity percentage.
+      var translated: Int32 = 0
+      var length = MemoryLayout.size(ofValue: translated)
+      if sysctlbyname("sysctl.proc_translated", &translated, &length, nil, 0) == 0
+        && translated == 1
+      {
+        args = ["-arm64", tool] + args
+        tool = "/usr/bin/arch"
+      }
+    #endif
+    if let raw = try? command(tool, args),
+      let json = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
+      let records = json["SPPowerDataType"] as? [[String: Any]],
+      let info = records.compactMap({ $0["sppower_battery_health_info"] as? [String: Any] }).first,
+      let text = info["sppower_battery_health_maximum_capacity"] as? String
+    {
+      system = Int(text.filter(\.isNumber))
+    }
+    return BatteryHealth(system: system, values: values)
+  }
+}

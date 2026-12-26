@@ -2,6 +2,7 @@ import SwiftUI
 
 struct Mini: View {
   @ObservedObject var model: Center
+  @ObservedObject var meter: Meter
   let notch: Bool
   var body: some View {
     VStack(spacing: 12) {
@@ -17,10 +18,10 @@ struct Mini: View {
           }.help("Скрыть виджет")
         }
       }
-      if let now = model.history.last {
+      if let now = meter.history.last {
         HStack(spacing: 22) {
-          stat("CPU", now.cpu, .cyan, model.history.map(\.cpu))
-          stat("Память", now.ram, .mint, model.history.map(\.ram))
+          stat("CPU", now.cpu, .cyan, meter.history.map(\.cpu))
+          stat("Память", now.ram, .mint, meter.history.map(\.ram))
         }
       }
       if notch { Volume(sound: model.sound) }
@@ -84,7 +85,10 @@ struct Mini: View {
   var widget, notch: NSPanel!
   var item: NSStatusItem!
   var timer: Timer?
-  var count = 0
+  var hoverTimer: Timer?
+  var clipTimer: Timer?
+  var lastScan = Date.distantPast
+  var lastSample = Date.distantPast
   static func main() {
     let app = NSApplication.shared
     let delegate = App()
@@ -97,9 +101,9 @@ struct Mini: View {
     let root = Root(model: model).environment(\.locale, Locale(identifier: "ru_RU"))
     mainWindow = NSWindow(contentViewController: NSHostingController(rootView: root))
     mainWindow.title = "MacCenter"
-    mainWindow.titlebarAppearsTransparent = true
+    mainWindow.titlebarAppearsTransparent = false
     mainWindow.titleVisibility = .hidden
-    mainWindow.styleMask.insert([.resizable, .miniaturizable, .closable, .fullSizeContentView])
+    mainWindow.styleMask.insert([.resizable, .miniaturizable, .closable])
     mainWindow.isReleasedWhenClosed = false
     mainWindow.setContentSize(NSSize(width: 1010, height: 690))
     mainWindow.center()
@@ -108,15 +112,17 @@ struct Mini: View {
     notch = panel(true)
     model.showWindow = { [weak self] in self?.show() }
     model.panels = { [weak self] in self?.updatePanels() }
-    model.sample()
-    model.refresh()
-    model.sound.refresh()
+    model.meter.sample()
+    model.clips.onToggle = { [weak self] in self?.clipboardTimer() }
+    clipboardTimer()
+    NSWorkspace.shared.notificationCenter.addObserver(
+      self, selector: #selector(wake), name: NSWorkspace.didWakeNotification, object: nil)
     updatePanels()
     show()
-    timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
+    timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
       MainActor.assumeIsolated { self?.tick() }
     }
-    timer?.tolerance = 0.045
+    timer?.tolerance = 0.35
   }
   func panel(_ top: Bool) -> NSPanel {
     let panel = NSPanel(
@@ -135,7 +141,7 @@ struct Mini: View {
       top
       ? [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
       : [.canJoinAllSpaces, .stationary, .ignoresCycle]
-    panel.contentView = NSHostingView(rootView: Mini(model: model, notch: top))
+    panel.contentView = NSHostingView(rootView: Mini(model: model, meter: model.meter, notch: top))
     if !top, let screen = NSScreen.main {
       let frame = screen.visibleFrame
       panel.setFrameTopLeftPoint(
@@ -146,15 +152,36 @@ struct Mini: View {
   }
   func updatePanels() {
     if model.widget {
+      lastScan = Date()
       model.refresh()
       widget.orderFrontRegardless()
     } else {
       widget.orderOut(nil)
     }
-    if !model.notch { notch.orderOut(nil) }
+    hoverTimer?.invalidate()
+    if model.notch {
+      hoverTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+        MainActor.assumeIsolated { self?.hover() }
+      }
+      hoverTimer?.tolerance = 0.05
+    } else {
+      notch.orderOut(nil)
+    }
   }
-  func tick() {
-    count += 1
+  func clipboardTimer() {
+    clipTimer?.invalidate()
+    if model.clips.enabled {
+      clipTimer = Timer.scheduledTimer(withTimeInterval: 0.6, repeats: true) { [weak self] _ in
+        MainActor.assumeIsolated { self?.model.clips.tick() }
+      }
+    }
+  }
+  @objc func wake() {
+    lastScan = .distantPast
+    lastSample = .distantPast
+    tick()
+  }
+  func hover() {
     if model.notch {
       let cursor = NSEvent.mouseLocation
       if let screen = NSScreen.screens.first(where: { $0.frame.contains(cursor) }) {
@@ -164,6 +191,7 @@ struct Mini: View {
           x: frame.midX - 85, y: frame.maxY - max(inset, 3), width: 170, height: max(inset, 3))
         if edge.contains(cursor), !notch.isVisible {
           model.sound.refresh()
+          lastScan = Date()
           model.refresh()
           let top = frame.maxY - inset
           notch.setFrameTopLeftPoint(NSPoint(x: frame.midX - notch.frame.width / 2, y: top))
@@ -177,23 +205,33 @@ struct Mini: View {
         notch.orderOut(nil)
       }
     }
-    if count % 3 == 0 { model.clips.tick() }
-    if count % 10 == 0 {
-      model.sample()
-      if model.page == .audio || notch.isVisible || model.sound.mixing { model.sound.refresh() }
-      if let error = model.sound.error {
-        model.sound.error = nil
-        model.problem = error
-      }
-    }
-    if count % 50 == 0
-      && (model.widget || notch.isVisible
-        || mainWindow.isVisible && (model.page == .home || model.page == .jobs))
+  }
+  func tick() {
+    let visible = mainWindow.occlusionState.contains(.visible) && !mainWindow.isMiniaturized
+    let panel = notch.isVisible || widget.occlusionState.contains(.visible)
+    let low = ProcessInfo.processInfo.isLowPowerModeEnabled
+    let now = Date()
+    if (panel || visible && (model.page == .home || model.page == .pulse))
+      && now.timeIntervalSince(lastSample) >= (low ? 5 : 1.5)
     {
+      lastSample = now
+      model.meter.sample()
+    }
+    let active = visible && (model.page == .jobs || model.page == .home)
+    if (panel || active) && now.timeIntervalSince(lastScan) >= (active && !low ? 10 : 45) {
+      lastScan = now
       model.refresh()
+    }
+    if visible && model.page == .audio || notch.isVisible || model.sound.mixing {
+      model.sound.refresh()
+    }
+    if let error = model.sound.error {
+      model.sound.error = nil
+      model.problem = error
     }
   }
   @objc func show() {
+    lastScan = Date()
     model.refresh()
     mainWindow.deminiaturize(nil)
     mainWindow.makeKeyAndOrderFront(nil)
@@ -204,9 +242,13 @@ struct Mini: View {
     show()
     return true
   }
-  func applicationWillTerminate(_ notification: Notification) {
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     timer?.invalidate()
-    model.sound.reset()
+    clipTimer?.invalidate()
+    hoverTimer?.invalidate()
+    guard model.sound.busy || model.sound.mixing else { return .terminateNow }
+    model.sound.close { sender.reply(toApplicationShouldTerminate: true) }
+    return .terminateLater
   }
   @objc func openPage(_ sender: NSMenuItem) {
     if let page = sender.representedObject as? Page { model.show(page) }
@@ -239,6 +281,14 @@ struct Mini: View {
       withTitle: "Закрыть", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
     windows.addItem(
       withTitle: "Свернуть", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+    let sections = NSMenu(title: "Разделы")
+    bar.addItem(withTitle: sections.title, action: nil, keyEquivalent: "").submenu = sections
+    for (index, page) in Page.allCases.enumerated() {
+      let action = sections.addItem(
+        withTitle: page.rawValue, action: #selector(openPage(_:)), keyEquivalent: String(index + 1))
+      action.representedObject = page
+      action.target = self
+    }
     item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     item.button?.image = NSImage(
       systemSymbolName: "waveform.path.ecg.rectangle", accessibilityDescription: "MacCenter")
