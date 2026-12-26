@@ -100,6 +100,7 @@ struct Mini: View {
     withExtendedLifetime(delegate) { app.run() }
   }
   func applicationDidFinishLaunching(_ notification: Notification) {
+    model.quick.register()
     menus()
     updatePressure()
     let root = Root(model: model).environment(\.locale, Locale(identifier: "ru_RU"))
@@ -184,6 +185,10 @@ struct Mini: View {
     tick()
   }
   func hover() {
+    if model.quick.selecting {
+      if notch.isVisible { notch.orderOut(nil) }
+      return
+    }
     if model.notch {
       let cursor = NSEvent.mouseLocation
       if let screen = NSScreen.screens.first(where: { $0.frame.contains(cursor) }) {
@@ -256,6 +261,7 @@ struct Mini: View {
     return true
   }
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    model.quick.shutdown()
     timer?.invalidate()
     clipTimer?.invalidate()
     hoverTimer?.invalidate()
@@ -317,6 +323,15 @@ struct Mini: View {
     item.button?.image = NSImage(
       systemSymbolName: "waveform.path.ecg.rectangle", accessibilityDescription: "MacCenter")
     let menu = NSMenu()
+    let magic = menu.addItem(
+      withTitle: "Magic Copy    ⌥⌘C", action: #selector(QuickTools.magic), keyEquivalent: "")
+    magic.image = NSImage(systemSymbolName: "wand.and.stars", accessibilityDescription: nil)
+    magic.target = model.quick
+    let pin = menu.addItem(
+      withTitle: "Screen Pin    ⌥⌘P", action: #selector(QuickTools.selectArea), keyEquivalent: "")
+    pin.image = NSImage(systemSymbolName: "pin", accessibilityDescription: nil)
+    pin.target = model.quick
+    menu.addItem(.separator())
     populate(menu, shortcuts: false)
     menu.addItem(.separator())
     menu.addItem(

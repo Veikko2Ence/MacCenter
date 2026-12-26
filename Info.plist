@@ -4,13 +4,14 @@
 <key>CFBundleName</key><string>MacCenter</string>
 <key>CFBundleExecutable</key><string>MacCenter</string>
 <key>CFBundleIdentifier</key><string>local.kirill.MacCenter</string>
-<key>CFBundleVersion</key><string>4</string>
-<key>CFBundleShortVersionString</key><string>1.3</string>
+<key>CFBundleVersion</key><string>5</string>
+<key>CFBundleShortVersionString</key><string>1.4</string>
 <key>CFBundleIconFile</key><string>MacCenter</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleDevelopmentRegion</key><string>ru</string>
 <key>CFBundleLocalizations</key><array><string>ru</string></array>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
+<key>NSScreenCaptureUsageDescription</key><string>Screen Pin закрепляет выделенную область экрана поверх других окон по вашей команде.</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSAudioCaptureUsageDescription</key><string>MacCenter обрабатывает звук выбранного приложения для регулировки громкости без записи на диск.</string>
 <key>NSDesktopFolderUsageDescription</key><string>Поиск давно не открывавшихся файлов по вашему запросу.</string>

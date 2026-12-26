@@ -6,13 +6,15 @@ enum Page: String, CaseIterable, Identifiable {
   case jobs = "Процессы и порты"
   case audio = "Звук"
   case clips = "Буфер обмена"
+  case quick = "Инструменты"
   case files = "Файлы"
   case settings = "Настройки"
   case dev = "Dev Manager"
-  static let main: [Page] = [.home, .pulse, .files, .audio, .clips, .settings]
+  static let main: [Page] = [.home, .quick, .pulse, .files, .audio, .clips, .settings]
   static let technical: [Page] = [.jobs, .dev]
   var shortcut: String {
     switch self {
+    case .quick: "7"
     case .home: "1"
     case .pulse: "2"
     case .jobs: "3"
@@ -27,6 +29,7 @@ enum Page: String, CaseIterable, Identifiable {
   var symbol: String {
     switch self {
     case .dev: "shippingbox.fill"
+    case .quick: "wand.and.stars"
     case .home: "house.fill"
     case .pulse: "waveform.path.ecg"
     case .jobs: "terminal.fill"
@@ -39,6 +42,7 @@ enum Page: String, CaseIterable, Identifiable {
   var tint: Color {
     switch self {
     case .dev: .cyan
+    case .quick: .indigo
     case .home: .blue
     case .pulse: .pink
     case .jobs: .indigo
@@ -75,6 +79,7 @@ func bytes(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, c
       panels()
     }
   }
+  let quick = QuickTools()
   let developer = Developer(), fileSearch = FileSearch()
   @Published var pressure = pressureLevel()
   var warning: String? {

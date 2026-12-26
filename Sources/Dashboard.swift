@@ -100,6 +100,7 @@ struct Root: View {
             case .files: FilesPage(search: model.fileSearch)
             case .clips: ClipboardPage(clips: model.clips)
 
+            case .quick: QuickPage(tools: model.quick)
             case .settings: SettingsPage(model: model)
             }
           }.frame(maxWidth: 920, alignment: .leading).padding(.horizontal, 26).padding(
@@ -440,6 +441,10 @@ struct HomePage: View {
       }
       Text("Быстрые действия").font(.title3.bold())
       Block {
+        shortcut(
+          .quick, "Magic Copy и Screen Pin",
+          "Обработать текст или закрепить часть экрана поверх окон")
+        Divider()
         shortcut(.files, "Найти старые файлы", "Посмотреть, что занимает место на диске")
         Divider()
         shortcut(.audio, "Настроить звук", "Выбрать динамики или наушники и изменить громкость")
