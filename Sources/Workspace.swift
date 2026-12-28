@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 
 func webLink(_ raw: String) -> URL? {
   guard let url = URL(string: raw.trimmingCharacters(in: .whitespacesAndNewlines)),
@@ -10,10 +11,27 @@ func webLink(_ raw: String) -> URL? {
 struct Clip: Identifiable {
   let id = UUID(), date = Date()
   let text: String?, data: Data?, type: NSPasteboard.PasteboardType
+  nonisolated func thumbnail() async -> CGImage? {
+    guard !Task.isCancelled, let data,
+      let source = CGImageSourceCreateWithData(data as CFData, nil)
+    else { return nil }
+    return CGImageSourceCreateThumbnailAtIndex(
+      source, 0,
+      [
+        kCGImageSourceCreateThumbnailFromImageAlways: true,
+        kCGImageSourceCreateThumbnailWithTransform: true,
+        kCGImageSourceThumbnailMaxPixelSize: 160,
+        kCGImageSourceShouldCacheImmediately: true,
+      ] as CFDictionary)
+  }
   var bytes: Int { text?.utf8.count ?? data?.count ?? 0 }
 }
 final class Clips: ObservableObject {
   @Published var items: [Clip] = []
+  let limitMB: Int
+  init(memory: UInt64 = ProcessInfo.processInfo.physicalMemory) {
+    limitMB = memory <= 8 << 30 ? 24 : 64
+  }
   var onToggle: (() -> Void)?
   @Published var enabled = UserDefaults.standard.bool(forKey: "clipboard") {
     didSet {
@@ -47,13 +65,14 @@ final class Clips: ObservableObject {
     } else {
       return
     }
-    items.removeAll { $0.text == clip.text && $0.data == clip.data }
-    items.insert(clip, at: 0)
+    var updated = items
+    updated.removeAll { $0.text == clip.text && $0.data == clip.data }
+    updated.insert(clip, at: 0)
     var bytes = 0
     items = Array(
-      items.prefix(100).prefix {
+      updated.prefix(100).prefix {
         bytes += $0.bytes
-        return bytes <= 64 * 1024 * 1024
+        return bytes <= limitMB * 1024 * 1024
       })
   }
   func copy(_ clip: Clip) {

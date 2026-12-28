@@ -40,11 +40,32 @@ try Data("new".utf8).write(to: file, options: .atomic)
 precondition(!old[0].unchanged)
 let recent = try scan(temp, days: 30)
 precondition(recent.isEmpty)
+let desktop = Performance(
+  intel: false, battery: false, automatic: true, lowPower: false, thermal: .nominal)
+let intel = Performance(
+  intel: true, battery: false, automatic: true, lowPower: false, thermal: .nominal)
+let saving = Performance(
+  intel: true, battery: true, automatic: true, lowPower: false, thermal: .nominal)
+let hot = Performance(
+  intel: true, battery: false, automatic: false, lowPower: false, thermal: .serious)
+precondition(desktop.fps == 10 && intel.fps < desktop.fps)
+precondition(
+  saving.saving && saving.fps < intel.fps && saving.sampleInterval > intel.sampleInterval)
+precondition(hot.fps < saving.fps && hot.scanInterval > saving.scanInterval)
+precondition(hot.ocrLimit <= saving.ocrLimit && saving.ocrLimit < intel.ocrLimit)
+precondition(
+  Performance(intel: true, battery: true, automatic: false, lowPower: false, thermal: .nominal)
+    == intel)
+precondition(
+  Performance(intel: true, battery: false, automatic: false, lowPower: true, thermal: .nominal)
+    == saving)
 let ticks = Ticks()
 Thread.sleep(forTimeInterval: 0.1)
 let reading = Pulse(previous: ticks)
 precondition((0...1).contains(reading.cpu) && reading.ram > 0 && reading.ram <= 1)
 precondition(reading.totalDisk > reading.freeDisk && reading.freeDisk > 0)
+let nextReading = Pulse(previous: reading.ticks, cached: reading)
+precondition(nextReading.battery == reading.battery && nextReading.freeDisk == reading.freeDisk)
 let sound = Sound()
 for _ in 0..<100 { sound.refresh() }
 let deadline = Date().addingTimeInterval(4)
@@ -59,6 +80,15 @@ precondition(quieter == [0.25, -0.25, 0.125, -0.125])
 precondition(webLink("javascript:alert(0)") == nil && webLink("https://example.org") != nil)
 let board = NSPasteboard.withUniqueName()
 defer { board.releaseGlobally() }
+let small = Clips(memory: 8 << 30)
+precondition(small.limitMB == 24 && Clips(memory: 16 << 30).limitMB == 64)
+for i in 1...3 {
+  board.clearContents()
+  board.setData(Data(repeating: UInt8(i), count: 12 << 20), forType: .png)
+  small.read(board)
+}
+precondition(small.items.count == 2 && small.items.last?.data?.first == 2)
+board.clearContents()
 let clips = Clips()
 board.setString("secret", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
 board.setString("secret", forType: .string)
@@ -70,9 +100,9 @@ for i in 0...100 {
   clips.read(board)
 }
 precondition(clips.items.count == 100 && clips.items.first?.text == "line 100")
-let intel = BatteryHealth(
+let intelHealth = BatteryHealth(
   system: nil, values: ["DesignCapacity": 5000, "MaxCapacity": 4100, "CycleCount": 812])
-precondition(intel.wear == 18 && intel.estimated && intel.cycles == 812)
+precondition(intelHealth.wear == 18 && intelHealth.estimated && intelHealth.cycles == 812)
 precondition(
   BatteryHealth(system: 98, values: ["DesignCapacity": 4629, "NominalChargeCapacity": 4458]).wear
     == 2)
@@ -124,3 +154,76 @@ precondition(region == CGRect(x: 100, y: 200, width: 200, height: 100))
 precondition(
   pixelArea(region, in: display.size, pixels: CGSize(width: 2880, height: 1800))
     == CGRect(x: 200, y: 400, width: 400, height: 200))
+
+precondition(MusicSource.site("https://music.youtube.com/watch?v=1") == "YouTube Music")
+precondition(MusicSource.site("https://soundcloud.com/artist/track") == "SoundCloud")
+precondition(MusicSource.site("https://music.youtube.com.example.org/video") == nil)
+precondition(MusicSource.site("https://www.youtube.com/watch?v=1") == nil)
+precondition(MusicSource.site("https://music.yandex.ru/album") == "Яндекс Музыка")
+precondition(
+  MusicSource.owner("ru.yandex.desktop.music.helper", manual: []) == "ru.yandex.desktop.music")
+precondition(MusicSource.owner("org.example.Call", manual: []) == nil)
+precondition(
+  MusicSource.owner("org.example.Player.helper", manual: ["org.example.Player"])
+    == "org.example.Player")
+var playback = Playback()
+let song = MusicTrack(app: MusicSource.music, service: "Музыка", title: "Трек", artist: "")
+playback.update(song, at: now)
+playback.update(nil, at: now)
+playback.update(nil, at: now.addingTimeInterval(4.9))
+precondition(playback.track == song && playback.pausedAt != nil)
+playback.update(song, at: now.addingTimeInterval(5))
+precondition(playback.pausedAt == nil)
+playback.update(nil, at: now.addingTimeInterval(7))
+playback.update(nil, at: now.addingTimeInterval(12))
+precondition(playback.track == nil)
+
+func strongestBand(_ hz: Double) -> Int {
+  let meter = SpectrumMeter(rate: 48000)
+  let signal = (0..<4800).map { Float(sin(2 * Double.pi * hz * Double($0) / 48000)) }
+  signal.withUnsafeBufferPointer { meter.process($0.baseAddress!, count: $0.count, stride: 1) }
+  let levels = meter.levels
+  return levels.firstIndex(of: levels.max()!)!
+}
+precondition(strongestBand(70) < strongestBand(840))
+precondition(strongestBand(840) < strongestBand(7200))
+
+var timelineSong = MusicTrack(
+  app: MusicSource.spotify, service: "Spotify", title: "Test", artist: "", position: 15,
+  duration: 200)
+precondition(timelineSong.seekTime(fraction: 0.25) == 50)
+precondition(timelineSong.seekTime(fraction: -1) == 0)
+precondition(timelineSong.seekTime(fraction: 1.5) == 200)
+precondition(timelineSong.seekTime(fraction: .nan) == nil)
+precondition(song.seekTime(fraction: 0.5) == nil)
+timelineSong.duration = 0
+precondition(timelineSong.seekTime(fraction: 0.5) == nil)
+precondition(MusicSource.spotifyCover("https://i.scdn.co/image/abc") != nil)
+precondition(MusicSource.spotifyCover("https://i.scdn.co.bad.example/image/abc") == nil)
+precondition(MusicSource.spotifyCover("http://i.scdn.co/image/abc") == nil)
+
+let yandexSong = MusicTrack(app: MusicSource.yandex, service: "Яндекс Музыка", title: "Трек",
+  artist: "Группа", position: 24, duration: 180)
+precondition(yandexSong.seekTime(fraction: 0.5) == 90)
+precondition(MusicTrack(app: MusicSource.yandex, service: "", title: "", artist: "")
+  .seekTime(fraction: 0.5) == nil)
+precondition(YandexInfo.title(" Трек Живая вода  ") == "Живая вода")
+precondition(YandexInfo.title("Track Track 1") == "Track 1")
+precondition(YandexInfo.title("Яндекс Музыка — собираем музыку для вас") == nil)
+precondition(YandexInfo.artist("Артист Группа") == "Группа")
+precondition(YandexInfo.seconds(" 1 минута, 24 секунды.") == 84)
+precondition(YandexInfo.seconds("3 минуты, 6 секунд.") == 186)
+precondition(YandexInfo.seconds("1:02:03") == 3723)
+precondition(YandexInfo.seconds("1:68") == nil)
+precondition(YandexInfo.seconds("Громкость 44%") == nil)
+precondition(!YandexInfo.isTimeline("Управление громкостью"))
+precondition(YandexInfo.isTimeline("Управление таймкодом"))
+precondition(YandexInfo.seconds("84") == 84)
+precondition(YandexInfo.seconds("0") == 0)
+precondition(YandexInfo.seconds("1:2:3:4") == nil)
+precondition(YandexInfo.seconds("0:00") == 0)
+let pair = YandexInfo.timing(" 1 минута, 24 секунды. / 3 минуты, 6 секунд.")
+precondition(pair?.elapsed == 84 && pair?.duration == 186)
+precondition(YandexInfo.timing("3:05 / 0:40") == nil)
+precondition(YandexInfo.timing("0:00 / 0:00") == nil)
+precondition(YandexInfo.timing("Управление громкостью") == nil)

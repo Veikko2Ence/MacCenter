@@ -67,6 +67,7 @@ func bytes(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, c
   @Published var serverOnly = true
   @Published var lastScan: Date?
   @Published var status: String?
+  let widgetBackground = WidgetBackground()
   @Published var widget = UserDefaults.standard.bool(forKey: "widget") {
     didSet {
       UserDefaults.standard.set(widget, forKey: "widget")
@@ -79,7 +80,31 @@ func bytes(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, c
       panels()
     }
   }
-  let quick = QuickTools()
+  let music = MusicController()
+  @Published var musicMode = UserDefaults.standard.object(forKey: "musicMode") as? Bool ?? true {
+    didSet {
+      UserDefaults.standard.set(musicMode, forKey: "musicMode")
+      panels()
+    }
+  }
+  var powerChanged: () -> Void = {}
+  @Published var automaticSaving: Bool {
+    didSet {
+      UserDefaults.standard.set(automaticSaving, forKey: "automaticSaving")
+      powerChanged()
+    }
+  }
+  @Published var performance: Performance {
+    didSet { quick.performance = performance }
+  }
+  let quick: QuickTools
+  init() {
+    let automatic = UserDefaults.standard.object(forKey: "automaticSaving") as? Bool ?? true
+    let policy = Performance.current(automatic: automatic)
+    automaticSaving = automatic
+    performance = policy
+    quick = QuickTools(performance: policy)
+  }
   let developer = Developer(), fileSearch = FileSearch()
   @Published var pressure = pressureLevel()
   var warning: String? {
@@ -133,12 +158,16 @@ typealias LocalState<Value> = SwiftUI.State<Value>
   private var ticks = Ticks()
   private var checked = Date.distantPast
   private var sampling = false
+  var refreshDetails = true
   func sample() {
     guard !sampling else { return }
     sampling = true
     let old = ticks
+    let cached = refreshDetails ? nil : history.last
+    refreshDetails = false
     Task {
-      let value = await Task.detached(priority: .utility) { Pulse(previous: old) }.value
+      let value = await Task.detached(priority: .utility) { Pulse(previous: old, cached: cached) }
+        .value
       ticks = value.ticks
       history = Array((history + [value]).suffix(60))
       sampling = false

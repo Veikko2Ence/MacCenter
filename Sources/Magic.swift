@@ -168,8 +168,13 @@ struct MagicPanel: View {
         HStack {
           action("Пробелы", "space") { session.text = MagicText.spaces(value) }
           action("Список", "list.bullet") { session.text = MagicText.list(value) }
-          action("Перевод", "translate") { translate = true }
-            .translationPresentation(isPresented: $translate, text: value) { session.text = $0 }
+          if #available(macOS 14.4, *) {
+            action("Перевод", "translate") { translate = true }
+              .translationPresentation(isPresented: $translate, text: value) { session.text = $0 }
+          } else {
+            action("Перевод", "globe") {}.disabled(true).help(
+              "Для перевода нужна macOS 14.4 или новее")
+          }
         }
         HStack {
           action("QR-код", "qrcode") { session.makeQR() }

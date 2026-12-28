@@ -28,7 +28,8 @@ struct Pulse {
   let hot: Bool
   let battery: String
   let totalDisk, freeDisk: Int64
-  init(previous: Ticks) {
+  private let detailsAt: Date
+  init(previous: Ticks, cached: Pulse? = nil) {
     let delta = Double(ticks.busy &- previous.busy)
     cpu = delta / max(1, delta + Double(ticks.idle &- previous.idle))
     var vm = vm_statistics64()
@@ -49,11 +50,21 @@ struct Pulse {
       UInt64(
         vm.internal_page_count - min(vm.internal_page_count, vm.purgeable_count) + vm.wire_count
           + vm.compressor_page_count) * UInt64(vm_kernel_page_size))
-    let disk = try? FileManager.default.homeDirectoryForCurrentUser.resourceValues(forKeys: [
-      .volumeTotalCapacityKey, .volumeAvailableCapacityKey,
-    ])
-    totalDisk = Int64(disk?.volumeTotalCapacity ?? 0)
-    freeDisk = Int64(disk?.volumeAvailableCapacity ?? 0)
+    // Battery level and free space change much more slowly than CPU usage.
+    if let cached, Date().timeIntervalSince(cached.detailsAt) < 30 {
+      detailsAt = cached.detailsAt
+      totalDisk = cached.totalDisk
+      freeDisk = cached.freeDisk
+      battery = cached.battery
+    } else {
+      detailsAt = Date()
+      battery = Self.power()
+      let disk = try? FileManager.default.homeDirectoryForCurrentUser.resourceValues(forKeys: [
+        .volumeTotalCapacityKey, .volumeAvailableCapacityKey,
+      ])
+      totalDisk = Int64(disk?.volumeTotalCapacity ?? 0)
+      freeDisk = Int64(disk?.volumeAvailableCapacity ?? 0)
+    }
     hot = ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
     switch ProcessInfo.processInfo.thermalState {
     case .nominal: thermal = "В норме"
@@ -62,7 +73,6 @@ struct Pulse {
     case .critical: thermal = "Критический нагрев"
     @unknown default: thermal = "Нет данных"
     }
-    battery = Self.power()
   }
   private static func power() -> String {
     guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),

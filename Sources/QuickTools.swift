@@ -32,11 +32,16 @@ private func toolHotkey(
   @Published var unavailable: [String] = []
   private var magicWindow: NSPanel?
   private var session: MagicSession?
-  private var selectors: [NSPanel] = []
+  var selectionChanged: () -> Void = {}
+  private var selectors: [NSPanel] = [] { didSet { selectionChanged() } }
   var selecting: Bool { !selectors.isEmpty || working }
   private var mode = false
-  private var working = false
+  private var working = false { didSet { selectionChanged() } }
   private var pins: [NSPanel: Pin] = [:]
+  init(performance: Performance) { self.performance = performance }
+  var performance: Performance {
+    didSet { for pin in pins.values { pin.apply(performance) } }
+  }
   @Published var count = 0
   func register() {
     for key in hotkeys { UnregisterEventHotKey(key) }
@@ -219,6 +224,7 @@ private func toolHotkey(
     let content = try await SCShareableContent.excludingDesktopWindows(
       false, onScreenWindowsOnly: true)
     let pin = Pin()
+    pin.apply(performance)
     if live {
       let global = local.offsetBy(dx: screen.frame.minX, dy: primary.frame.maxY - screen.frame.maxY)
       let center = CGPoint(x: global.midX, y: global.midY)
@@ -266,6 +272,7 @@ private func toolHotkey(
       width: max(285, rect.width * ratio), height: max(165, rect.height * ratio + 44))
     let panel = floating("Screen Pin", size: size, resizable: true)
     pin.window = panel
+    pin.apply(performance)
     pins[panel] = pin
     count = pins.count
     let host = NSHostingView(rootView: PinView(pin: pin))

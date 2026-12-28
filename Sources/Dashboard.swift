@@ -95,7 +95,7 @@ struct Root: View {
             case .home: HomePage(model: model, meter: model.meter)
             case .pulse: Metrics(meter: model.meter)
             case .jobs: JobPage(model: model).onAppear { model.refresh() }
-            case .audio: AudioPage(sound: model.sound)
+            case .audio: AudioPage(music: model.music, sound: model.sound)
             case .dev: DevPage(model: model, dev: model.developer, meter: model.meter)
             case .files: FilesPage(search: model.fileSearch)
             case .clips: ClipboardPage(clips: model.clips)

@@ -128,6 +128,15 @@ final class WindowFrames: NSObject, SCStreamOutput, SCStreamDelegate {
   }
 }
 
+// Vision requests run one at a time even with multiple pinned windows.
+private actor TextReader {
+  static let shared = TextReader()
+  func read(_ image: CGImage, limit: Int) throws -> String {
+    try Task.checkCancellation()
+    return try Pin.recognize(image, limit: limit)
+  }
+}
+
 @MainActor final class Pin: ObservableObject {
   @Published var image: CGImage?
   @Published var opacity = 1.0
@@ -138,6 +147,33 @@ final class WindowFrames: NSObject, SCStreamOutput, SCStreamDelegate {
   private var stream: SCStream?
   private var output: WindowFrames?
   private var closed = false
+  private var configuration: SCStreamConfiguration?
+  private var fps: Int32 = 10
+  private var ocrLimit = 3072
+  private var recognition: Task<Void, Never>?
+  private var updating = false
+  func apply(_ policy: Performance) {
+    fps = policy.fps
+    ocrLimit = policy.ocrLimit
+    guard !updating, let stream, let configuration,
+      configuration.minimumFrameInterval.timescale != fps
+    else { return }
+    updating = true
+    Task {
+      defer { updating = false }
+      while live, configuration.minimumFrameInterval.timescale != fps {
+        let previous = configuration.minimumFrameInterval
+        configuration.minimumFrameInterval = CMTime(value: 1, timescale: fps)
+        do {
+          try await stream.updateConfiguration(configuration)
+        } catch {
+          configuration.minimumFrameInterval = previous
+          if live { note = "Не удалось изменить частоту кадров" }
+          break
+        }
+      }
+    }
+  }
   func updateOpacity(_ value: Double) {
     opacity = value
     window?.alphaValue = value
@@ -156,7 +192,7 @@ final class WindowFrames: NSObject, SCStreamOutput, SCStreamDelegate {
     config.scalesToFit = true
     config.preservesAspectRatio = false
     config.pixelFormat = kCVPixelFormatType_32BGRA
-    config.minimumFrameInterval = CMTime(value: 1, timescale: 10)
+    config.minimumFrameInterval = CMTime(value: 1, timescale: fps)
     config.queueDepth = 3
     let output = WindowFrames(
       crop: area, size: source.frame.size,
@@ -175,6 +211,7 @@ final class WindowFrames: NSObject, SCStreamOutput, SCStreamDelegate {
     try capture.addStreamOutput(
       output, type: .screen,
       sampleHandlerQueue: DispatchQueue(label: "MacCenter.pin", qos: .userInitiated))
+    configuration = config
     stream = capture
     live = true
     do { try await capture.startCapture() } catch {
@@ -195,11 +232,13 @@ final class WindowFrames: NSObject, SCStreamOutput, SCStreamDelegate {
   func freeze() {
     live = false
     if let stream { stream.stopCapture(completionHandler: nil) }
+    configuration = nil
     stream = nil
     output = nil
   }
   func close() {
     closed = true
+    recognition?.cancel()
     freeze()
     image = nil
   }
@@ -210,12 +249,28 @@ final class WindowFrames: NSObject, SCStreamOutput, SCStreamDelegate {
     board.writeObjects([NSImage(cgImage: image, size: .zero)])
     note = "Снимок скопирован"
   }
-  static nonisolated func recognize(_ image: CGImage) throws -> String {
+  static nonisolated func ocrImage(_ image: CGImage, limit: Int) -> CGImage {
+    let edge = max(image.width, image.height)
+    guard edge > limit else { return image }
+    let width = max(1, image.width * limit / edge)
+    let height = max(1, image.height * limit / edge)
+    guard
+      let context = CGContext(
+        data: nil, width: width, height: height,
+        bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    else { return image }
+    context.interpolationQuality = .high
+    context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+    return context.makeImage() ?? image
+  }
+  static nonisolated func recognize(_ image: CGImage, limit: Int) throws -> String {
     let request = VNRecognizeTextRequest()
+    request.preferBackgroundProcessing = true
     request.recognitionLevel = .accurate
     let supported = try request.supportedRecognitionLanguages()
     request.recognitionLanguages = ["ru-RU", "en-US"].filter { supported.contains($0) }
-    try VNImageRequestHandler(cgImage: image).perform([request])
+    try VNImageRequestHandler(cgImage: ocrImage(image, limit: limit)).perform([request])
     return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(
       separator: "\n")
   }
@@ -223,11 +278,10 @@ final class WindowFrames: NSObject, SCStreamOutput, SCStreamDelegate {
     guard !reading, let image else { return }
     reading = true
     note = "Распознаём текст…"
-    Task {
+    recognition = Task(priority: .utility) {
       defer { reading = false }
       do {
-        let text = try await Task.detached(priority: .userInitiated) { try Self.recognize(image) }
-          .value
+        let text = try await TextReader.shared.read(image, limit: ocrLimit)
         guard !closed else { return }
         if text.isEmpty {
           note = "Текст не найден"

@@ -4,16 +4,21 @@
 <key>CFBundleName</key><string>MacCenter</string>
 <key>CFBundleExecutable</key><string>MacCenter</string>
 <key>CFBundleIdentifier</key><string>local.kirill.MacCenter</string>
-<key>CFBundleVersion</key><string>5</string>
-<key>CFBundleShortVersionString</key><string>1.4</string>
+<key>CFBundleVersion</key><string>10</string>
+<key>CFBundleShortVersionString</key><string>1.5</string>
 <key>CFBundleIconFile</key><string>MacCenter</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleDevelopmentRegion</key><string>ru</string>
 <key>CFBundleLocalizations</key><array><string>ru</string></array>
-<key>LSMinimumSystemVersion</key><string>15.0</string>
-<key>NSScreenCaptureUsageDescription</key><string>Screen Pin закрепляет выделенную область экрана поверх других окон по вашей команде.</string>
+<key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>NSScreenCaptureUsageDescription</key><string>Screen Pin закрепляет выбранную область. Для обложки и названия трека можно включить распознавание нижней панели Яндекс Музыки.</string>
 <key>NSHighResolutionCapable</key><true/>
-<key>NSAudioCaptureUsageDescription</key><string>MacCenter обрабатывает звук выбранного приложения для регулировки громкости без записи на диск.</string>
+<key>NSAppleEventsUsageDescription</key><string>MacCenter запрашивает сведения о треке и управляет музыкой. В Safari и Chrome проверяет адрес и заголовок активной вкладки, чтобы узнать музыкальный сервис.</string>
+<key>CFBundleURLTypes</key><array><dict>
+<key>CFBundleURLName</key><string>local.kirill.MacCenter.music</string>
+<key>CFBundleURLSchemes</key><array><string>maccenter</string></array>
+</dict></array>
+<key>NSAudioCaptureUsageDescription</key><string>MacCenter анализирует частоты для музыкальной панели и регулирует громкость выбранных приложений. Звук обрабатывается локально без записи на диск.</string>
 <key>NSDesktopFolderUsageDescription</key><string>Поиск давно не открывавшихся файлов по вашему запросу.</string>
 <key>NSDocumentsFolderUsageDescription</key><string>Поиск давно не открывавшихся файлов по вашему запросу.</string>
 <key>NSDownloadsFolderUsageDescription</key><string>MacCenter показывает давно не открывавшиеся файлы и перемещает выбранные в Корзину по подтверждению.</string>

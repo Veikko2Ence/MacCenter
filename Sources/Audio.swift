@@ -1,6 +1,5 @@
 import AppKit
 import AudioToolbox
-import Synchronization
 
 private let systemID = AudioObjectID(kAudioObjectSystemObject)
 private let outputScope = kAudioObjectPropertyScopeOutput
@@ -20,7 +19,7 @@ private func property<T>(_ id: UInt32, _ key: UInt32, _ initial: T, _ scope: UIn
   }
   return status == 0 ? value : nil
 }
-private func string(_ id: UInt32, _ key: UInt32) -> String? {
+func audioString(_ id: UInt32, _ key: UInt32) -> String? {
   let value: Unmanaged<CFString>? = property(id, key, Optional<Unmanaged<CFString>>.none) ?? nil
   return value?.takeRetainedValue() as String?
 }
@@ -48,17 +47,35 @@ func attenuate(
   for i in 0..<samples { target[i] = source[i] * gain }
 }
 
+private final class AtomicWord {
+  private let storage = UnsafeMutablePointer<UInt32>.allocate(capacity: 1)
+  init(_ value: UInt32) { storage.initialize(to: value) }
+  deinit {
+    storage.deinitialize(count: 1)
+    storage.deallocate()
+  }
+  var value: UInt32 {
+    get { MCLoad(storage) }
+    set { MCStore(storage, newValue) }
+  }
+}
+
 private final class Mixer {
   var tap: UInt32 = 0, device: UInt32 = 0
   var callback: AudioDeviceIOProcID?
-  let level = Atomic<UInt32>(Float(1).bitPattern)
-  let invalid = Atomic<Bool>(false)
-  var gain: Float {
-    get { Float(bitPattern: level.load(ordering: .relaxed)) }
-    set { level.store(newValue.bitPattern, ordering: .relaxed) }
+  let level = AtomicWord(Float(1).bitPattern)
+  private let failure = AtomicWord(0)
+  var invalid: Bool {
+    get { failure.value != 0 }
+    set { failure.value = newValue ? 1 : 0 }
   }
+  var gain: Float {
+    get { Float(bitPattern: level.value) }
+    set { level.value = newValue.bitPattern }
+  }
+  @available(macOS 14.2, *)
   func start(processes: [UInt32], output: UInt32) throws {
-    guard let uid = string(output, kAudioDevicePropertyDeviceUID) else {
+    guard let uid = audioString(output, kAudioDevicePropertyDeviceUID) else {
       throw Issue("Выход недоступен.")
     }
     guard !processes.isEmpty,
@@ -76,7 +93,7 @@ private final class Mixer {
       }
     }
     try check(AudioHardwareCreateProcessTap(description, &tap))
-    guard let tapUID = string(tap, kAudioTapPropertyUID) else {
+    guard let tapUID = audioString(tap, kAudioTapPropertyUID) else {
       throw Issue("Нет доступа к аудиопотоку.")
     }
     let config: [String: Any] = [
@@ -114,7 +131,7 @@ private final class Mixer {
           src.mNumberChannels == 2, dst.mNumberChannels == 2,
           src.mDataByteSize == dst.mDataByteSize, let from = src.mData, let to = dst.mData
         else {
-          self.invalid.store(true, ordering: .relaxed)
+          self.invalid = true
           return
         }
         attenuate(
@@ -133,7 +150,7 @@ private final class Mixer {
       AudioHardwareDestroyAggregateDevice(device)
       device = 0
     }
-    if tap != 0 {
+    if #available(macOS 14.2, *), tap != 0 {
       AudioHardwareDestroyProcessTap(tap)
       tap = 0
     }
@@ -165,12 +182,13 @@ private final class AudioEngine {
     }
     outputs = ids(systemID, kAudioHardwarePropertyDevices).compactMap { id in
       guard !ids(id, kAudioDevicePropertyStreams, outputScope).isEmpty,
-        let name = string(id, kAudioObjectPropertyName), name != "MacCenter Mix"
+        let name = audioString(id, kAudioObjectPropertyName), name != "MacCenter Mix"
       else { return nil }
       return Output(id: id, name: name)
     }
     volume = property(current, volumeKey, Float(0), outputScope)
     muted = property(current, kAudioDevicePropertyMute, UInt32(0), outputScope) == 1
+    guard #available(macOS 14.2, *) else { return }
     var groups: [String: [UInt32]] = [:]
     var names: [String: String] = [:]
     for id in ids(systemID, kAudioHardwarePropertyProcessObjectList) {
@@ -179,7 +197,8 @@ private final class AudioEngine {
         ids(id, kAudioProcessPropertyDevices, outputScope) == [current]
       else { continue }
       let app = NSRunningApplication(processIdentifier: pid)
-      let key = app?.bundleIdentifier ?? string(id, kAudioProcessPropertyBundleID) ?? String(pid)
+      let key =
+        app?.bundleIdentifier ?? audioString(id, kAudioProcessPropertyBundleID) ?? String(pid)
       groups[key, default: []].append(id)
       names[key] = app?.localizedName ?? key
     }
@@ -188,10 +207,10 @@ private final class AudioEngine {
     }.sorted { $0.name < $1.name }
     for player in players
     where groups[player.id]?.sorted() != player.processes
-      || mixes[player.id]?.invalid.load(ordering: .relaxed) == true
+      || mixes[player.id]?.invalid == true
     {
       if let mix = mixes.removeValue(forKey: player.id) {
-        if mix.invalid.load(ordering: .relaxed) {
+        if mix.invalid {
           error = "Формат выхода не поддерживается. Исходный звук восстановлен."
         }
         mix.close()
@@ -222,7 +241,7 @@ private final class AudioEngine {
   }
   func gain(_ player: Player) -> Float { mixes[player.id]?.gain ?? 1 }
   func adjust(_ player: Player, _ gain: Float) {
-    guard players.contains(player) else { return }
+    guard #available(macOS 14.2, *), players.contains(player) else { return }
     if gain >= 1 {
       mixes.removeValue(forKey: player.id)?.close()
     } else if let mix = mixes[player.id] {
@@ -251,6 +270,7 @@ final class Sound: ObservableObject {
   private let queue = DispatchQueue(label: "MacCenter.audio", qos: .userInitiated)
   private let engine = AudioEngine()
   @Published private var state = AudioState()
+  var onMixingChange: (() -> Void)?
   private var pending = 0
   var busy: Bool { pending > 0 }
   var current: UInt32 { state.current }
@@ -274,7 +294,11 @@ final class Sound: ObservableObject {
       DispatchQueue.main.async { [self] in
         pending -= 1
         if let issue { error = issue }
-        if !busy && state != snapshot { state = snapshot }
+        if !busy && state != snapshot {
+          let changed = state.mixing != snapshot.mixing
+          state = snapshot
+          if changed { onMixingChange?() }
+        }
       }
     }
   }
@@ -294,5 +318,73 @@ final class Sound: ObservableObject {
   func adjust(_ player: Player, _ gain: Float) {
     state.gains[player.id] = gain
     submit { $0.adjust(player, gain) }
+  }
+}
+
+// Subscribe to output transitions so the music panel never polls for silent apps.
+final class MusicOutputs {
+  private let queue = DispatchQueue(label: "MacCenter.music.outputs", qos: .utility)
+  private var watched = Set<UInt32>()
+  private var callback: (([String: [UInt32]]) -> Void)?
+  private var manual = [String]()
+  private var previous: [String: [UInt32]]?
+  private var pendingRead = false
+  private lazy var listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+    // HAL can publish a process before its output flag settles. Coalesce each burst.
+    guard let self, !pendingRead else { return }
+    pendingRead = true
+    queue.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+      self?.pendingRead = false
+      self?.read()
+    }
+  }
+  private func observe(_ id: UInt32, _ key: UInt32, _ on: Bool) {
+    var addr = address(key, globalScope)
+    if on {
+      AudioObjectAddPropertyListenerBlock(id, &addr, queue, listener)
+    } else {
+      AudioObjectRemovePropertyListenerBlock(id, &addr, queue, listener)
+    }
+  }
+  func configure(manual: [String], callback: (([String: [UInt32]]) -> Void)?) {
+    queue.async { [self] in
+      if (self.callback == nil) != (callback == nil) {
+        observe(systemID, kAudioHardwarePropertyProcessObjectList, callback != nil)
+      }
+      self.callback = callback
+      self.manual = manual
+      previous = nil
+      read()
+    }
+  }
+  private func read() {
+    let clients: Set<UInt32> =
+      callback == nil ? [] : Set(ids(systemID, kAudioHardwarePropertyProcessObjectList))
+    for id in watched.symmetricDifference(clients) {
+      for key in [
+        kAudioProcessPropertyIsRunning, kAudioProcessPropertyIsRunningOutput,
+        kAudioProcessPropertyDevices,
+      ] {
+        observe(id, key, clients.contains(id))
+      }
+    }
+    watched = clients
+    guard let callback else { return }
+    var result = [String: [UInt32]]()
+    for id in clients.sorted() {
+      guard property(id, kAudioProcessPropertyIsRunningOutput, UInt32(0)) == 1,
+        let pid = property(id, kAudioProcessPropertyPID, Int32(0)), pid > 1, pid != getpid()
+      else { continue }
+      let bundle = audioString(id, kAudioProcessPropertyBundleID) ?? ""
+      let running = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? ""
+      if let owner = MusicSource.owner(bundle, manual: manual)
+        ?? MusicSource.owner(running, manual: manual)
+      {
+        result[owner, default: []].append(id)
+      }
+    }
+    guard previous != result else { return }
+    previous = result
+    DispatchQueue.main.async { callback(result) }
   }
 }
